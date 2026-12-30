@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>局域网访问</title>
+  <link rel="stylesheet" href="./assets/panel.css?v=2.3.1">
+</head>
+<body>
+  <main class="lan-root">
+    <header class="lan-header">
+      <div class="lan-title-wrap">
+        <div class="lan-title-row">
+          <h1>局域网访问</h1>
+          <span class="badge badge-idle" id="status-badge">检测中…</span>
+        </div>
+        <p class="lan-sub" id="status-sub">正在连接局域网控制服务…</p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh" title="刷新状态">刷新</button>
+    </header>
+
+    <section class="alert alert-warn" id="alert-box" hidden>
+      <div class="alert-text" id="alert-text"></div>
+      <button type="button" class="btn btn-sm" id="btn-retry">重试</button>
+    </section>
+
+    <!-- 0. 待批准连接请求（手机发起“请求电脑端允许连接”时自动弹出） -->
+    <div class="section-group" id="pending-section" hidden>
+      <div class="card-title card-title-accent">待批准连接请求</div>
+      <section class="card card-accent" id="pending-list"></section>
+    </div>
+
+    <!-- 1. 网络监听 -->
+    <div class="section-group">
+      <div class="card-title">网络监听</div>
+      <section class="card">
+        <div class="row">
+          <div class="row-info">
+            <div class="row-label">允许局域网与远程专网设备访问</div>
+            <div class="row-hint">开启后立即生效，无需重启 Hanako；局域网 Wi-Fi 与远程专网（蒲公英 / Tailscale / EasyTier 等）始终同时监听、多设备并发互不影响</div>
+          </div>
+          <label class="switch" aria-label="允许局域网设备访问">
+            <input type="checkbox" id="toggle-lan">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-label">随 Hanako 启动自动开启</div>
+            <div class="row-hint">下次打开 Hanako 时自动恢复局域网监听</div>
+          </div>
+          <label class="switch" aria-label="随 Hanako 启动自动开启">
+            <input type="checkbox" id="toggle-autostart" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="row row-stack">
+          <div class="grid-2">
+            <label class="field">
+              <span>监听端口</span>
+              <input type="number" id="input-port" min="1024" max="65535" value="14500" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span>局域网网卡地址</span>
+              <select id="select-ip"></select>
+            </label>
+          </div>
+          <div class="row-actions">
+            <span class="meta-text" id="hana-meta">Hanako 服务：检测中…</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-net">保存网络设置</button>
+          </div>
+          <div class="meta-text" id="remote-detect-meta" hidden></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 2. 扫码与快捷配对（支持局域网 / 远程专网双通道，以及新版界面 / 极简视图） -->
+    <div class="section-group">
+      <div class="card-title">扫码与快捷连接</div>
+      <section class="card" id="mobile-card">
+        <div class="row">
+          <div class="row-info">
+            <div class="row-label">访问通道</div>
+            <div class="row-hint" id="net-tab-hint">局域网与远程专网后台始终同时生效，切换仅用于查看对应二维码与地址</div>
+          </div>
+          <div class="segmented" role="tablist" aria-label="访问通道">
+            <button type="button" class="seg-btn active" id="net-tab-lan" role="tab" aria-selected="true">局域网</button>
+            <button type="button" class="seg-btn" id="net-tab-remote" role="tab" aria-selected="false">远程专网</button>
+          </div>
+        </div>
+
+        <!-- 远程专网专属配置区（仅切换到“远程专网”标签时展开） -->
+        <div class="row row-stack remote-panel" id="remote-config-row" hidden>
+          <div class="grid-2">
+            <label class="field">
+              <span>检测到的远程专网网卡</span>
+              <select id="select-remote-ip"></select>
+            </label>
+            <label class="field">
+              <span>自定义远程地址（可选，如 HTTPS 域名）</span>
+              <div class="input-group">
+                <input type="text" id="input-remote-origin" placeholder="https://xxx.ts.net 或 FRP 域名">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-save-remote">保存</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-remote" hidden>清空</button>
+              </div>
+            </label>
+          </div>
+          <div class="remote-guide" id="remote-guide-box" hidden>
+            <strong>未检测到活跃的远程专网？3 步即可随时外网连回家：</strong>
+            <div>1. 在电脑和手机安装 <b>贝锐蒲公英</b> / <b>Tailscale</b> / <b>EasyTier</b> 等任一虚拟组网软件并登录同一账号；</div>
+            <div>2. 连接成功后点右上角「刷新」，此处会自动识别专网 IP；或直接填入你的 HTTPS / FRP 远程地址；</div>
+            <div>3. 远程低带宽环境推荐扫码使用 <b>「极简视图」</b>（&lt; 25KB，限速下也能秒开），且不影响家里的平板同时走局域网用「新版界面」。</div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-label">二维码目标视图</div>
+            <div class="row-hint" id="mode-hint">扫码直接进入新版界面（同步本机全部最新功能）</div>
+          </div>
+          <div class="segmented" role="tablist" aria-label="界面模式">
+            <button type="button" class="seg-btn active" id="mode-live" role="tab" aria-selected="true">新版界面</button>
+            <button type="button" class="seg-btn" id="mode-mobile" role="tab" aria-selected="false">极简视图</button>
+          </div>
+        </div>
+
+        <div class="row row-stack">
+          <div class="mobile-grid">
+            <div class="qr-col">
+              <div class="qr-box" id="qr-box">
+                <img id="qr-img" alt="局域网访问二维码" hidden>
+                <div class="qr-placeholder" id="qr-placeholder">开启局域网访问后显示二维码</div>
+              </div>
+              <div class="qr-caption" id="qr-caption">普通入口二维码</div>
+            </div>
+            <div class="mobile-info">
+              <!-- 一次性扫码配对 & 6 位配对码 -->
+              <div class="pair-box" id="pair-idle-box">
+                <div class="pair-head">
+                  <span class="pair-title">免输密码 · 扫码即连</span>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-start-pair" disabled>生成一次性配对</button>
+                </div>
+                <p class="row-hint">生成 2 分钟内单次有效的配对二维码与 6 位数字码，扫码直接免密进入；也可扫左侧普通码并在手机端点「请求电脑端允许连接」。</p>
+              </div>
+
+              <div class="pair-box pair-box-active" id="pair-active-box" hidden>
+                <div class="pair-head">
+                  <span class="pair-title">一次性配对已就绪</span>
+                  <span class="badge badge-ok" id="pair-countdown">剩余 120s</span>
+                </div>
+                <div class="pair-code-row">
+                  <span class="pair-code-val" id="pair-code-val">000 000</span>
+                  <div class="pair-code-actions">
+                    <button type="button" class="btn btn-sm" id="btn-copy-pair">复制数字码</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-cancel-pair">取消</button>
+                  </div>
+                </div>
+                <p class="row-hint">现在用手机扫描左侧二维码将自动完成验证并进入，用完立即失效。</p>
+              </div>
+
+              <div class="field">
+                <span id="label-live-url">新版界面</span>
+                <div class="input-group">
+                  <input type="text" id="input-live-url" readonly placeholder="未开启">
+                  <button type="button" class="btn btn-sm" id="btn-copy-live" disabled>复制</button>
+                </div>
+              </div>
+              <div class="field">
+                <span id="label-mobile-url">极简视图（低带宽秒开 · 推荐远程专网使用）</span>
+                <div class="input-group">
+                  <input type="text" id="input-mobile-url" readonly placeholder="未开启">
+                  <button type="button" class="btn btn-sm" id="btn-copy-mobile" disabled>复制</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 3. 已授权设备管理（验证一次长期免验证，可随时单踢/全踢） -->
+    <div class="section-group">
+      <div class="section-head-row">
+        <div class="card-title">已授权设备 <span class="badge badge-subtle" id="session-count">0</span></div>
+        <button type="button" class="btn btn-danger btn-sm" id="btn-kick-all" hidden>全部下线</button>
+      </div>
+      <section class="card">
+        <div class="row row-stack">
+          <div class="row-hint">已验证过的设备会自动保持长期信任，再次打开无需重复验证；点击「踢下线」可立即断开该设备的会话与实时连接。</div>
+        </div>
+        <div class="key-list" id="session-list">
+          <div class="empty-tip">暂无已授权设备</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 4. 备用：局域网账号密码登录 -->
+    <div class="section-group">
+      <section class="card">
+        <details class="fold">
+          <summary class="fold-summary">
+            <span>局域网账号密码登录（备用）</span>
+            <span class="badge badge-subtle" id="pwd-badge">未设置</span>
+          </summary>
+          <div class="fold-body">
+            <div class="row-hint">可选备用方式（默认关闭）。连续输错 15 次将短暂冷却 30 秒以防爆破。</div>
+            <div class="grid-2">
+              <label class="field">
+                <span>用户名</span>
+                <input type="text" id="input-username" value="hana" maxlength="40">
+              </label>
+              <label class="field">
+                <span>新密码（至少 6 位）</span>
+                <input type="password" id="input-password" placeholder="输入至少 6 位密码">
+              </label>
+            </div>
+            <div class="row-actions">
+              <button type="button" class="btn btn-sm" id="btn-clear-pwd" hidden>清除密码</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-save-pwd">保存密码</button>
+            </div>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <!-- 5. 高级：长期访问密钥（自动化/兼容） -->
+    <div class="section-group">
+      <section class="card">
+        <details class="fold">
+          <summary class="fold-summary">
+            <span>高级：长期访问密钥（自动化 / 兼容用途）</span>
+            <span class="badge badge-subtle" id="key-count">0</span>
+          </summary>
+          <div class="fold-body">
+            <div class="row-hint">日常手机连接推荐使用上方的「一次性扫码配对」或「电脑审批」，无需手动复制长密钥。</div>
+            <div class="input-group">
+              <input type="text" id="input-key-name" placeholder="密钥备注（例如：脚本 / 固定设备）" maxlength="40">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-create-key">生成访问密钥</button>
+            </div>
+
+            <div class="secret-banner" id="new-secret-box" style="margin:0;" hidden>
+              <div class="secret-label">新生成的访问密钥（仅显示一次，请妥善保存）</div>
+              <div class="input-group">
+                <input type="text" id="input-new-secret" readonly>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-copy-secret">复制密钥</button>
+              </div>
+            </div>
+
+            <div class="key-list" id="key-list" style="padding:0;">
+              <div class="empty-tip">暂无长期访问密钥</div>
+            </div>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <!-- 6. 安全与登录日志 -->
+    <div class="section-group">
+      <section class="card">
+        <details class="fold">
+          <summary class="fold-summary">
+            <span>安全与登录日志</span>
+            <span class="badge badge-subtle" id="audit-count">0</span>
+          </summary>
+          <div class="fold-body">
+            <div class="audit-list" id="audit-list">
+              <div class="empty-tip">暂无安全记录</div>
+            </div>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <footer class="lan-footer" id="platform-tip"></footer>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  </main>
+
+  <script type="module" src="./assets/panel.js?v=2.3.1"></script>
+</body>
+</html>

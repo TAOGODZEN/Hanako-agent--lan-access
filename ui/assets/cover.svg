@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#faf5ed"/>
+      <stop offset="100%" stop-color="#efe2d0"/>
+    </linearGradient>
+    <linearGradient id="coral" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d97757"/>
+      <stop offset="100%" stop-color="#b9583c"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#paper)"/>
+  <circle cx="520" cy="80" r="150" fill="#e5d2bc" opacity="0.45"/>
+  <circle cx="110" cy="340" r="120" fill="#e5d2bc" opacity="0.35"/>
+  <!-- Desktop card -->
+  <rect x="108" y="106" width="236" height="164" rx="18" fill="#fffdf9" stroke="#d9c6b0" stroke-width="4"/>
+  <rect x="108" y="106" width="236" height="32" rx="18" fill="#f2e6d8"/>
+  <circle cx="130" cy="122" r="5" fill="#d97757"/>
+  <circle cx="148" cy="122" r="5" fill="#d9b58a"/>
+  <circle cx="166" cy="122" r="5" fill="#89a894"/>
+  <rect x="132" y="160" width="128" height="16" rx="8" fill="#ebd9c3"/>
+  <rect x="132" y="190" width="176" height="14" rx="7" fill="#f2e6d8"/>
+  <rect x="132" y="218" width="110" height="14" rx="7" fill="#f2e6d8"/>
+  <!-- Signal arcs -->
+  <path d="M366 174 A44 44 0 0 1 398 190" fill="none" stroke="#d97757" stroke-width="8" stroke-linecap="round" opacity="0.45"/>
+  <path d="M358 194 A24 24 0 0 1 380 206" fill="none" stroke="#d97757" stroke-width="8" stroke-linecap="round" opacity="0.8"/>
+  <!-- Phone -->
+  <rect x="414" y="96" width="124" height="208" rx="26" fill="url(#coral)"/>
+  <rect x="426" y="114" width="100" height="156" rx="14" fill="#fffdf9"/>
+  <rect x="442" y="138" width="68" height="12" rx="6" fill="#ebd9c3"/>
+  <rect x="442" y="162" width="54" height="12" rx="6" fill="#f2e6d8"/>
+  <rect x="454" y="190" width="56" height="22" rx="11" fill="#d97757" opacity="0.9"/>
+  <circle cx="476" cy="286" r="6" fill="#fffdf9"/>
+  <!-- Subtitle bar -->
+  <rect x="108" y="308" width="152" height="12" rx="6" fill="#c7b299" opacity="0.65"/>
+</svg>

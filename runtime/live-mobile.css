@@ -1,0 +1,385 @@
+/* 新版界面（/live/）移动端与局域网浏览器响应式布局适配样式
+ * 解决移动端浏览器中：
+ * 1. html/body 双重 safe-area padding 叠加 100dvh 导致底部输入框与工具栏被裁切；
+ * 2. 顶部栏保留 macOS 红绿灯 68px 左边距，导致窄屏标题栏挤压溢出；
+ * 3. 窄屏侧边栏（.sidebar / .jian-sidebar）展开时压住顶部栏或挤压主内容区；
+ * 4. 固定宽度的任务卡片（435px）、预览栏、浮窗、设置弹窗在手机屏下横向/纵向超出可视区域；
+ * 5. 移动浏览器地址栏收起/展开及软键盘弹出时的可视视口高度适配（--lan-vvh / 100dvh）。
+ */
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0 !important;
+  width: 100%;
+  height: 100%;
+  max-width: 100vw;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* 浏览器里没有原生 Electron 窗口最小化/最大化/关闭按钮 */
+html[data-platform="web"] .window-controls,
+html[data-platform="web"] [data-window-controls] {
+  display: none !important;
+}
+
+/* Web 浏览器无 macOS 红绿灯与 Windows 三大金刚，归还顶部栏两侧空间 */
+html[data-platform="web"] .tb-toggle-left {
+  margin-left: 4px !important;
+}
+html[data-platform="web"] .tb-toggle-right {
+  margin-right: 4px !important;
+}
+
+/* 外壳严格贴合动态可视视口（优先跟随 visualViewport，其次 100dvh），仅在外壳内留出顶部/左右安全区 */
+.app-shell {
+  width: 100%;
+  max-width: 100vw;
+  height: 100vh;
+  height: var(--lan-vvh, 100dvh);
+  max-height: var(--lan-vvh, 100dvh);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* 标题栏始终高于抽屉侧边栏，保证手机端打开侧边栏后仍可一键点击顶部按钮收起 */
+.titlebar {
+  position: relative;
+  z-index: 100 !important;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.app,
+.main-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* ── 移动端与窄屏平板（<= 860px）完整响应式布局 ── */
+@media (max-width: 860px) {
+  :root {
+    --sidebar-width: min(82vw, 300px);
+    --jian-sidebar-width: min(86vw, 320px);
+    --channel-inspector-width: min(86vw, 320px);
+    --preview-panel-width: 100vw;
+    --chat-column-width: 100%;
+    --chat-task-block-width: min(348px, calc(100vw - 32px));
+    --chat-turn-fold-width: min(435px, calc(100vw - 32px));
+    --welcome-chat-input-column-width: 100%;
+  }
+
+  .titlebar {
+    padding: 0 8px !important;
+    gap: 4px;
+  }
+
+  .tb-toggle-left {
+    margin-left: 2px !important;
+  }
+
+  .tb-toggle-right {
+    margin-right: 2px !important;
+  }
+
+  /* 解除桌面「黑板画布」最小宽度强撑限制，彻底消除手机端右侧截断与右侧 56px 发光/渐变雾边 */
+  [data-chalkboard-canvas] {
+    overflow-x: hidden !important;
+  }
+
+  [data-chalkboard-canvas] > [class*="_canvasContent_"] {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  [data-chalkboard-overflow-affordance],
+  .resize-handle {
+    display: none !important;
+  }
+
+  /* 顶部页面导航条可横向平滑滚动，不挤压左右功能按钮 */
+  .titlebar [data-page-navigator-placement="titlebar"] {
+    flex: 1 1 auto;
+    min-width: 0 !important;
+    max-width: calc(100vw - 92px) !important;
+    overflow-x: auto !important;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .titlebar [data-page-navigator-placement="titlebar"]::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 左侧与右侧栏在移动端改为抽屉浮层，位于标题栏正下方，不遮挡标题栏也不挤压主内容 */
+  .sidebar:not(.collapsed) {
+    position: fixed !important;
+    left: env(safe-area-inset-left, 0px) !important;
+    top: calc(var(--titlebar-h, 44px) + env(safe-area-inset-top, 0px)) !important;
+    bottom: 0 !important;
+    height: auto !important;
+    width: var(--sidebar-width) !important;
+    max-width: min(82vw, 300px) !important;
+    z-index: 90 !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-shadow: 6px 0 28px rgba(0, 0, 0, 0.24) !important;
+  }
+
+  .jian-sidebar:not(.collapsed) {
+    position: fixed !important;
+    right: env(safe-area-inset-right, 0px) !important;
+    top: calc(var(--titlebar-h, 44px) + env(safe-area-inset-top, 0px)) !important;
+    bottom: 0 !important;
+    height: auto !important;
+    width: var(--jian-sidebar-width) !important;
+    max-width: min(86vw, 320px) !important;
+    z-index: 90 !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--bg);
+    box-shadow: -6px 0 28px rgba(0, 0, 0, 0.24) !important;
+  }
+
+  .sidebar.collapsed,
+  .jian-sidebar.collapsed {
+    width: 0 !important;
+    pointer-events: none;
+  }
+
+  .float-sidebar[data-side="left"],
+  .float-sidebar[data-side="right"] {
+    top: calc(var(--titlebar-h, 44px) + env(safe-area-inset-top, 0px)) !important;
+    max-width: min(88vw, 340px) !important;
+    height: calc(var(--lan-vvh, 100dvh) - var(--titlebar-h, 44px) - env(safe-area-inset-top, 0px)) !important;
+  }
+
+  .float-sidebar-panel-left,
+  .float-sidebar-panel-right {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  /* 频道右侧信息栏改为浮层，避免挤压消息区 */
+  .channel-inspector-rail {
+    position: fixed !important;
+    top: calc(var(--titlebar-h, 44px) + env(safe-area-inset-top, 0px));
+    right: 0;
+    bottom: 0;
+    z-index: 88;
+    width: min(86vw, 320px) !important;
+    min-width: 0 !important;
+    background: var(--bg);
+    padding-top: 12px !important;
+  }
+
+  /* 聊天区与输入框底部留足安全区，避免被手势横条或浏览器底栏遮挡 */
+  .chat-area {
+    padding: 12px 12px calc(var(--input-card-h, 136px) + env(safe-area-inset-bottom, 0px) + 28px) !important;
+  }
+
+  .main-content.welcome-mode .chat-area {
+    padding-top: clamp(24px, 10vh, 96px) !important;
+    padding-bottom: 12px !important;
+  }
+
+  .input-area {
+    padding: 0 10px calc(env(safe-area-inset-bottom, 0px) + 10px) !important;
+  }
+
+  .channel-messages {
+    padding: 8px 12px !important;
+  }
+
+  .channel-input-area {
+    padding: 8px 10px calc(env(safe-area-inset-bottom, 0px) + 10px) !important;
+  }
+
+  /* 预览面板在手机上全宽展示，防止 580px 固定宽导致内容裁切 */
+  #previewPanel[data-preview-open="true"] {
+    position: fixed !important;
+    inset: calc(var(--titlebar-h, 44px) + env(safe-area-inset-top, 0px)) 0 0 0 !important;
+    z-index: 88 !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: calc(var(--lan-vvh, 100dvh) - var(--titlebar-h, 44px) - env(safe-area-inset-top, 0px)) !important;
+    background: var(--bg);
+  }
+
+  /* 防止大卡片、浮窗、浏览器状态卡、横幅超出屏幕宽度 */
+  .browser-floating-card,
+  .yuan-kong-banner {
+    width: auto !important;
+    max-width: calc(100vw - 24px) !important;
+  }
+
+  [class*="_floatingPanelInner_"] {
+    width: calc(100vw - 16px) !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 16px) !important;
+    height: calc(var(--lan-vvh, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px) !important;
+  }
+
+  /* 通用模态弹窗严格限制在动态可视视口内，绝不被底部浏览器栏遮挡 */
+  [data-overlay] [class*="_container_"],
+  [role="dialog"] {
+    max-width: calc(100vw - 16px) !important;
+    max-height: calc(var(--lan-vvh, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px) !important;
+  }
+
+  /* 聊天正文内表格、代码块、图片自动约束不撑爆横向 */
+  .md-content pre,
+  .md-content table {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .md-content img {
+    max-width: 100%;
+    height: auto;
+  }
+}
+
+/* ── 设置弹窗在手机窄屏（<= 640px）改为顶部横向导航 + 全宽内容，彻底消除左右挤压遮挡 ── */
+@media (max-width: 760px) {
+  [data-testid="settings-modal-overlay"] {
+    padding: calc(env(safe-area-inset-top, 0px) + 6px)
+             calc(env(safe-area-inset-right, 0px) + 6px)
+             calc(env(safe-area-inset-bottom, 0px) + 6px)
+             calc(env(safe-area-inset-left, 0px) + 6px) !important;
+  }
+
+  [data-testid="settings-modal-overlay"] > [role="dialog"] {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    max-height: calc(var(--lan-vvh, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 12px) !important;
+    min-height: 0 !important;
+  }
+}
+
+@media (max-width: 640px) {
+  [data-testid="settings-modal-overlay"] [class*="_body_"] {
+    flex-direction: column !important;
+  }
+
+  [data-testid="settings-modal-overlay"] [class*="_nav_"] {
+    width: 100% !important;
+    flex: 0 0 auto !important;
+    max-height: 36dvh;
+    padding: 6px 8px !important;
+    gap: 6px !important;
+    border-right: none !important;
+    border-bottom: 1px solid var(--overlay-light) !important;
+  }
+
+  [data-testid="settings-modal-overlay"] [class*="_groups_"] {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 4px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    padding: 2px 0 !important;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  [data-testid="settings-modal-overlay"] [class*="_groups_"]::-webkit-scrollbar {
+    display: none;
+  }
+
+  [data-testid="settings-modal-overlay"] [class*="_group_"] {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 4px !important;
+    margin-bottom: 0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  [data-testid="settings-modal-overlay"] [class*="_group_"] > h2 {
+    display: none !important;
+  }
+
+  [data-testid="settings-modal-overlay"] [class*="_item_"] {
+    width: auto !important;
+    flex: 0 0 auto !important;
+    min-height: 30px !important;
+    padding: 4px 10px !important;
+    white-space: nowrap !important;
+  }
+
+  [data-testid="settings-modal-overlay"] [class*="_titlebar_"] {
+    min-height: 44px !important;
+    padding: 6px 12px !important;
+  }
+
+  [data-testid="settings-modal-overlay"] [class*="_main_"] {
+    padding: 0 12px calc(env(safe-area-inset-bottom, 0px) + 24px) !important;
+  }
+}
+
+/* ── 移动端自带「日报」（Feed）触控切卡与阅读体验适配 ── */
+[data-feed-view][data-phase="feed"] [data-feed-stage],
+[data-feed-view][data-phase="feed"] [data-feed-current-card],
+[data-feed-view][data-phase="feed"] [data-feed-frame-clip] {
+  touch-action: none !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 日报激活时将右侧模式切换胶囊避让到下方，避免压住右侧日报卡片导航点 [data-feed-rail] */
+body:has([data-feed-view]:not([data-phase="home"])) #hana-lan-switcher {
+  top: 82% !important;
+  opacity: 0.45;
+}
+
+@media (max-width: 860px) {
+  [data-feed-view][data-phase="feed"] [data-feed-stage] {
+    padding: calc(var(--titlebar-h, 44px) + 18px) 16px calc(var(--space-40, 40px) + 32px) !important;
+  }
+
+  [data-feed-rail] {
+    right: 6px !important;
+    z-index: 6 !important;
+  }
+
+  [data-feed-rail-block] {
+    width: 12px !important;
+    height: 12px !important;
+  }
+
+  [data-feed-rail-block][aria-current="true"] {
+    width: 18px !important;
+  }
+}
+
+.hana-lan-feed-back {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: calc(env(safe-area-inset-left, 0px) + 12px);
+  z-index: 99990;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border, rgba(128, 118, 105, 0.35));
+  background: color-mix(in srgb, var(--bg-card, #fbf7ee) 92%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text, #2a2622);
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+}
+
+.hana-lan-feed-back[hidden] {
+  display: none !important;
+}

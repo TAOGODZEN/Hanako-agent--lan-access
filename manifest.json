@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 2,
+  "id": "hana-lan-access",
+  "name": "局域网访问",
+  "description": "让局域网与远程专网内的手机、平板和电脑访问 Hanako，支持双通道并发接入、一次性扫码配对、电脑审批放行、新版界面与超轻量极简视图无缝互切（适配 Windows 与 macOS）。",
+  "version": "2.3.2",
+  "entry": "index.js",
+  "icon": "assets/icon.svg",
+  "minAppVersion": "1.2.0",
+  "capabilities": [
+    "app/runtime.execute",
+    "app/runtime.local-machine",
+    "app/runtime.network",
+    "app/ui.clipboard-write"
+  ],
+  "contributes": {
+    "cards": [
+      {
+        "id": "panel",
+        "title": "局域网访问",
+        "description": "控制手机与局域网设备访问 Hanako：一键开关、一次性扫码配对、电脑端审批、已授权设备管理与双界面切换。",
+        "route": "/panel.html",
+        "detachedDefaultSize": {
+          "width": 540,
+          "height": 760
+        },
+        "face": {
+          "image": "assets/cover.svg"
+        }
+      }
+    ],
+    "settings": {
+      "title": "局域网访问",
+      "ui": {
+        "route": "/panel.html"
+      }
+    }
+  }
+}

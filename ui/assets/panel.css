@@ -1,0 +1,828 @@
+/* Hana 局域网访问卡片 & 设置页样式
+   完全遵循 Hana 宿主原生设计令牌（由 theme.js 从 /api/apps/theme.css 实时注入），
+   深浅色、暖纸、樱花、自定义主题均自动同步，与宿主设置页和黑板卡保持一致的边框、圆角与质感。 */
+
+:root {
+  --corner-radius-scale: 1;
+}
+
+@supports (corner-shape: squircle) {
+  :root {
+    --corner-radius-scale: 1.8408964152537137;
+  }
+}
+
+:root {
+  /* 语义别名 → 绑定宿主真实变量（兜底值取自宿主默认主题 warm-paper） */
+  --lan-bg: var(--bg, #f7f1e7);
+  --lan-surface: var(--bg-card, #fbf7ee);
+  --lan-surface-alt: var(--overlay-subtle, rgba(128, 118, 105, 0.08));
+  --lan-surface-hover: var(--overlay-light, rgba(128, 118, 105, 0.14));
+  --lan-text: var(--text, #2a2622);
+  --lan-muted: var(--text-muted, #6a6157);
+  --lan-light: var(--text-light, #8a8075);
+  --lan-border: var(--border, #d8cfbe);
+  --lan-card-border: color-mix(in srgb, var(--border, #d8cfbe) 72%, transparent);
+  --lan-card-divider: color-mix(in srgb, var(--border, #d8cfbe) 58%, transparent);
+  --lan-accent: var(--accent, #537d96);
+  --lan-accent-hover: var(--accent-hover, color-mix(in srgb, var(--accent, #537d96) 86%, black));
+  --lan-accent-soft: var(--accent-light, color-mix(in srgb, var(--accent, #537d96) 13%, transparent));
+  --lan-ok: var(--green, #4a6b4a);
+  --lan-ok-bg: color-mix(in srgb, var(--green, #4a6b4a) 14%, transparent);
+  --lan-danger: var(--danger, #9b3b2c);
+  --lan-danger-bg: color-mix(in srgb, var(--danger, #9b3b2c) 12%, transparent);
+  --lan-bw: var(--border-width, 1px);
+  --settings-surface-radius: calc(var(--radius-card, 4px) + 2px);
+  --lan-card-radius: calc(var(--settings-surface-radius) * var(--corner-radius-scale, 1));
+  --lan-control-radius: calc((var(--radius-input, 3px) + 3px) * var(--corner-radius-scale, 1));
+  --lan-toggle-radius: calc(6px * var(--corner-radius-scale, 1));
+  --lan-toggle-thumb-radius: calc(4px * var(--corner-radius-scale, 1));
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.22) transparent;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--lan-text);
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.lan-root {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px 16px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 顶部标题区 */
+.lan-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 2px;
+}
+
+.lan-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lan-header h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--lan-text);
+}
+
+.lan-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--lan-muted);
+}
+
+/* 状态徽章 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.badge-ok {
+  background: var(--lan-ok-bg);
+  color: var(--lan-ok);
+}
+
+.badge-idle, .badge-subtle {
+  background: var(--lan-surface-alt);
+  color: var(--lan-muted);
+}
+
+.badge-warn {
+  background: var(--lan-danger-bg);
+  color: var(--lan-danger);
+}
+
+/* 分组标题（贴合宿主设置页风格） */
+.section-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lan-muted);
+  padding: 0 4px;
+}
+
+/* 宿主同款卡片容器 */
+.card {
+  background: var(--lan-surface);
+  border: var(--lan-bw) solid var(--lan-card-border);
+  border-radius: var(--lan-card-radius);
+  corner-shape: squircle;
+  padding: 2px 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  position: relative;
+}
+
+.card > .row:not(:first-child)::before,
+.card > .row-block:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: var(--lan-bw);
+  background: var(--lan-card-divider);
+}
+
+.row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.row-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--lan-text);
+}
+
+.row-hint {
+  font-size: 12px;
+  color: var(--lan-muted);
+  margin: 2px 0 0;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.meta-text {
+  font-size: 11.5px;
+  color: var(--lan-muted);
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 10px;
+}
+
+@media (max-width: 440px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field > span {
+  font-size: 11.5px;
+  color: var(--lan-muted);
+  font-weight: 500;
+}
+
+input[type="text"],
+input[type="number"],
+input[type="password"],
+select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: var(--lan-bw) solid var(--lan-card-border);
+  border-radius: var(--lan-control-radius);
+  corner-shape: squircle;
+  background: var(--lan-bg);
+  color: var(--lan-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+input:focus, select:focus {
+  border-color: var(--lan-accent);
+}
+
+input[readonly] {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 11.5px;
+}
+
+.input-group {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.input-group input {
+  flex: 1;
+}
+
+/* 宿主同款按钮 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--lan-control-radius);
+  corner-shape: squircle;
+  border: var(--lan-bw) solid var(--lan-card-border);
+  background: var(--lan-surface-alt);
+  color: var(--lan-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--lan-surface-hover);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  height: 29px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.btn-primary {
+  background: var(--lan-accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--lan-accent-hover);
+}
+
+.btn-ghost {
+  background: transparent;
+}
+
+.btn-danger {
+  color: var(--lan-danger);
+  border-color: transparent;
+  background: var(--lan-danger-bg);
+}
+
+.btn-danger:hover:not(:disabled) {
+  opacity: 0.85;
+}
+
+/* 宿主同款分段切换条（新版完整界面 / 经典手机模式） */
+.segmented {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--lan-control-radius);
+  corner-shape: squircle;
+  background: var(--lan-surface-alt);
+  border: var(--lan-bw) solid var(--lan-card-border);
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--lan-muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  padding: 5px 10px;
+  border-radius: calc(var(--lan-control-radius) - 2px);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.seg-btn.active {
+  background: var(--lan-surface);
+  color: var(--lan-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* 宿主同款开关 */
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch-track {
+  width: 38px;
+  height: 22px;
+  background: color-mix(in srgb, var(--lan-border) 90%, transparent);
+  border-radius: var(--lan-toggle-radius);
+  position: relative;
+  transition: background 0.18s ease;
+}
+
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--lan-toggle-thumb-radius);
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: transform 0.18s ease;
+}
+
+.switch input:checked + .switch-track {
+  background: var(--lan-accent);
+}
+
+.switch input:checked + .switch-track::after {
+  transform: translateX(16px);
+}
+
+.switch input:disabled + .switch-track {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 扫码区 */
+.mobile-grid {
+  display: grid;
+  grid-template-columns: 146px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 480px) {
+  .mobile-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.qr-box {
+  width: 146px;
+  height: 146px;
+  border-radius: var(--lan-control-radius);
+  corner-shape: squircle;
+  border: var(--lan-bw) solid var(--lan-card-border);
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 6px;
+}
+
+.qr-box img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.qr-placeholder {
+  font-size: 11.5px;
+  color: #6a6157;
+  text-align: center;
+  padding: 10px;
+}
+
+.mobile-info {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 新密钥提示条 */
+.secret-banner {
+  margin: 0 16px 12px;
+  background: var(--lan-accent-soft);
+  border: var(--lan-bw) solid color-mix(in srgb, var(--lan-accent) 45%, transparent);
+  border-radius: var(--lan-control-radius);
+  corner-shape: squircle;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.secret-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lan-accent);
+}
+
+/* 密钥列表 */
+.key-list {
+  padding: 0 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.key-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--lan-control-radius);
+  corner-shape: squircle;
+  background: var(--lan-bg);
+  border: var(--lan-bw) solid var(--lan-card-border);
+}
+
+.key-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.key-name {
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.key-meta {
+  font-size: 11.5px;
+  color: var(--lan-muted);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty-tip {
+  font-size: 12px;
+  color: var(--lan-muted);
+  text-align: center;
+  padding: 8px 0 4px;
+}
+
+/* 警报条 */
+.alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--lan-card-radius);
+  corner-shape: squircle;
+  font-size: 12px;
+}
+
+.alert-warn {
+  background: var(--lan-danger-bg);
+  color: var(--lan-danger);
+  border: var(--lan-bw) solid color-mix(in srgb, var(--lan-danger) 35%, transparent);
+}
+
+/* 折叠区 */
+.fold {
+  padding: 12px 16px;
+}
+
+.fold-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--lan-text);
+}
+
+.fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: var(--lan-bw) solid var(--lan-card-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lan-footer {
+  font-size: 11.5px;
+  color: var(--lan-muted);
+  padding: 0 4px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  background: var(--lan-text);
+  color: var(--lan-surface);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+  z-index: 99;
+}
+
+/* ── v2.2.0 快捷配对、电脑审批、已授权设备与安全日志样式 ── */
+.section-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.section-head-row .card-title {
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-title-accent {
+  color: var(--lan-accent);
+}
+
+.card-accent {
+  border-color: color-mix(in srgb, var(--lan-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--lan-accent) 7%, var(--lan-surface));
+}
+
+.pending-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  flex-wrap: wrap;
+}
+
+.pending-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pending-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lan-text);
+}
+
+.verify-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--lan-accent);
+  color: var(--on-accent, #fff);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.pending-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.qr-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.qr-caption {
+  font-size: 11px;
+  color: var(--lan-muted);
+  text-align: center;
+}
+
+.qr-caption-active {
+  color: var(--lan-accent);
+  font-weight: 600;
+}
+
+.pair-box {
+  padding: 10px 12px;
+  border-radius: var(--lan-control-radius);
+  corner-shape: squircle;
+  background: var(--lan-bg);
+  border: var(--lan-bw) solid var(--lan-card-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pair-box-active {
+  background: var(--lan-accent-soft);
+  border-color: color-mix(in srgb, var(--lan-accent) 48%, transparent);
+}
+
+.pair-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pair-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lan-text);
+}
+
+.pair-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pair-code-val {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--lan-accent);
+}
+
+.pair-code-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.device-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lan-border);
+  flex-shrink: 0;
+}
+
+.online-dot.is-online {
+  background: var(--lan-ok);
+  box-shadow: 0 0 0 2px var(--lan-ok-bg);
+}
+
+.method-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--lan-surface-alt);
+  color: var(--lan-muted);
+}
+
+.scope-tag-remote {
+  background: var(--lan-accent-soft);
+  color: var(--lan-accent);
+  font-weight: 600;
+}
+
+.remote-panel {
+  background: color-mix(in srgb, var(--lan-surface-alt) 55%, transparent);
+}
+
+.remote-guide {
+  padding: 10px 12px;
+  border-radius: var(--lan-control-radius);
+  corner-shape: squircle;
+  border: var(--lan-bw) dashed var(--lan-card-border);
+  background: var(--lan-bg);
+  font-size: 11.5px;
+  color: var(--lan-muted);
+  line-height: 1.65;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.remote-guide strong {
+  color: var(--lan-text);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.audit-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--lan-control-radius);
+  background: var(--lan-bg);
+  font-size: 11.5px;
+}
+
+.audit-item-warn {
+  background: var(--lan-danger-bg);
+  color: var(--lan-danger);
+}
+
+.audit-detail {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.audit-time {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--lan-muted);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}

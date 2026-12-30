@@ -1,0 +1,23 @@
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# 打包产物与临时文件
+*.zip
+*.bak
+*.tmp
+*.log
+__pycache__/
+node_modules/
+
+# 运行时敏感状态与本地交接文档（绝不提交）
+gateway-state.json
+server-info.json
+.env
+.env.*
+*DEV_HANDOFF*.md

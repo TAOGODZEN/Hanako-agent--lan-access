@@ -1,0 +1,2167 @@
+// Hanako 超轻量「极简视图」（零框架，纯原生 ES，gzip 后 < 15KB，专治低带宽/远程专网卡顿）
+// 包含全部一、二档能力：流式对话 + 停止生成 + 轻量 Markdown/代码复制 + 思考/工具折叠 + 历史会话/多助手/CWD +
+// 群聊频道 + 模型与权限模式切换 + 本地压缩发图 + 操作审批弹窗 + 纯文字版自带日报。
+(function () {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+
+  const els = {
+    btnDrawer: $("btn-drawer"),
+    btnDrawerClose: $("btn-drawer-close"),
+    drawer: $("drawer"),
+    drawerBackdrop: $("drawer-backdrop"),
+    drawerMeta: $("drawer-meta"),
+    wsDot: $("ws-dot"),
+    topTitle: $("top-title"),
+    btnTheme: $("btn-theme"),
+    btnFeed: $("btn-feed"),
+    feedBadge: $("feed-badge"),
+    btnNewTop: $("btn-new-top"),
+    selectAgent: $("select-agent"),
+    selectCwd: $("select-cwd"),
+    btnNewChat: $("btn-new-chat"),
+    dtabSessions: $("dtab-sessions"),
+    dtabChannels: $("dtab-channels"),
+    chCount: $("ch-count"),
+    sessionList: $("session-list"),
+    channelList: $("channel-list"),
+    chatScroll: $("chat-scroll"),
+    chatInner: $("chat-inner"),
+    welcomeEmpty: $("welcome-empty"),
+    btnOpenFeedWelcome: $("btn-open-feed-welcome"),
+    btnOpenHistoryWelcome: $("btn-open-history-welcome"),
+    approvalBar: $("approval-bar"),
+    approvalTitle: $("approval-title"),
+    approvalDetail: $("approval-detail"),
+    btnApprovalDeny: $("btn-approval-deny"),
+    btnApprovalAllow: $("btn-approval-allow"),
+    composerMeta: $("composer-meta"),
+    selectModel: $("select-model"),
+    selectThinking: $("select-thinking"),
+    selectPerm: $("select-perm"),
+    imgStrip: $("img-strip"),
+    composerForm: $("composer-form"),
+    fileImage: $("file-image"),
+    btnPickImg: $("btn-pick-img"),
+    inputMsg: $("input-msg"),
+    btnSend: $("btn-send"),
+    btnStop: $("btn-stop"),
+    feedSheet: $("feed-sheet"),
+    feedCounter: $("feed-counter"),
+    btnFeedRefresh: $("btn-feed-refresh"),
+    btnFeedClose: $("btn-feed-close"),
+    feedBody: $("feed-body"),
+    feedFoot: $("feed-foot"),
+    btnFeedPrev: $("btn-feed-prev"),
+    btnFeedFav: $("btn-feed-fav"),
+    btnFeedHide: $("btn-feed-hide"),
+    btnFeedNext: $("btn-feed-next"),
+    btnFeedChat: $("btn-feed-chat"),
+    toast: $("lite-toast"),
+  };
+
+  // ── 全局轻量状态 ──
+  const state = {
+    mode: "chat", // "chat" | "channel"
+    ws: null,
+    wsConnected: false,
+    wsReconnectDelay: 1000,
+    wsTimer: null,
+    bootstrap: null,
+    agents: [],
+    models: [],
+    sessions: [],
+    channels: [],
+    activeAgentId: "",
+    activeCwd: "",
+    thinkingLevel: "medium",
+    currentSession: null, // { sessionId, path, title, agentId, cwd }
+    currentChannel: null, // { id, name, members }
+    messages: [], // [{ id, entryId, clientMessageId, turnInputEntryId, role, sender, text, thinking, inThinking, tools: [], images: [], streaming }]
+    streaming: false,
+    streamMsgId: null,
+    streamDom: null,
+    streamId: null,
+    lastSeq: 0,
+    lastStreamEventAt: 0,
+    lastPromptSentAt: 0,
+    receivedStreamChunkInTurn: false,
+    streamDirty: false,
+    watchdogTimer: null,
+    reconcileTimer: null,
+    reconciling: false,
+    autoFollowBottom: true,
+    pendingImages: [], // [{ id, data, mimeType, previewUrl, sizeKb }]
+    pendingApproval: null, // { id, kind, title, detail, raw }
+    feedItems: [],
+    feedIdx: 0,
+    feedCache: new Map(),
+    feedLoaded: false,
+  };
+
+  let toastTimer = null;
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { els.toast.hidden = true; }, 2200);
+  }
+
+  function uuid() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    return `id_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  function copyToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(text).then(() => true).catch(() => fallbackCopy(text));
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = String(text || "");
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function apiJson(url, opts = {}) {
+    const res = await fetch(url, { credentials: "same-origin", ...opts });
+    if (res.status === 401) {
+      location.reload();
+      throw new Error("未登录");
+    }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+    if (!res.ok) throw new Error(data?.error?.message || data?.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function escHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function stripInternalTags(text) {
+    return String(text || "")
+      .replace(/<mood>[\s\S]*?<\/mood>\s*/gi, "")
+      .replace(/<tool_code>[\s\S]*?<\/tool_code>\s*/gi, "")
+      .trim();
+  }
+
+  // ── 路径与会话身份规范化（兼容 Windows 反斜杠/盘符大小写与 macOS/Linux） ──
+  function normalizePath(p) {
+    if (typeof p !== "string") return "";
+    let s = p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (/^[a-zA-Z]:\//.test(s)) s = s.toLowerCase();
+    return s;
+  }
+
+  function isSameSessionRef(a, b) {
+    if (!a || !b) return false;
+    const aid = a.sessionId || a.id;
+    const bid = b.sessionId || b.id;
+    if (aid && bid && aid === bid) return true;
+    const ap = normalizePath(a.sessionPath || a.path || "");
+    const bp = normalizePath(b.sessionPath || b.path || "");
+    return !!(ap && bp && ap === bp);
+  }
+
+  // ── 轻量安全 Markdown 渲染器（含代码块一键复制，支持局部流式更新不破坏历史代码块） ──
+  let codeBlockSeq = 0;
+  const codeBlockMap = new Map();
+  function renderMarkdown(raw, ownedKeys = null) {
+    const cleaned = stripInternalTags(raw);
+    if (!cleaned) return "";
+    const codeTokens = [];
+    let src = cleaned.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = ++codeBlockSeq;
+      const trimmed = String(code || "").replace(/\n$/, "");
+      codeBlockMap.set(idx, trimmed);
+      if (ownedKeys) ownedKeys.push(idx);
+      const token = `\x00CODE_${codeTokens.length}\x00`;
+      codeTokens.push(
+        `<div class="md-code-wrap"><div class="md-code-head"><span>${escHtml(lang || "code")}</span>` +
+        `<button type="button" class="md-copy-btn" data-copy-idx="${idx}">复制</button></div>` +
+        `<pre><code>${escHtml(trimmed)}</code></pre></div>`
+      );
+      return token;
+    });
+
+    const lines = src.split(/\r?\n/);
+    const out = [];
+    let inUl = false;
+    let inOl = false;
+    let inTable = false;
+    const closeLists = () => {
+      if (inUl) { out.push("</ul>"); inUl = false; }
+      if (inOl) { out.push("</ol>"); inOl = false; }
+      if (inTable) { out.push("</tbody></table>"); inTable = false; }
+    };
+
+    const inline = (line) => {
+      let s = escHtml(line);
+      s = s.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+      s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+      return s;
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) {
+        closeLists();
+        continue;
+      }
+      if (/^\x00CODE_\d+\x00$/.test(trimmed)) {
+        closeLists();
+        out.push(trimmed);
+        continue;
+      }
+      const hm = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (hm) {
+        closeLists();
+        const lvl = hm[1].length;
+        out.push(`<h${lvl}>${inline(hm[2])}</h${lvl}>`);
+        continue;
+      }
+      if (trimmed.startsWith("> ")) {
+        closeLists();
+        out.push(`<blockquote>${inline(trimmed.slice(2))}</blockquote>`);
+        continue;
+      }
+      if (/^[-*+]\s+/.test(trimmed)) {
+        if (inOl) { out.push("</ol>"); inOl = false; }
+        if (inTable) { out.push("</tbody></table>"); inTable = false; }
+        if (!inUl) { out.push("<ul>"); inUl = true; }
+        out.push(`<li>${inline(trimmed.replace(/^[-*+]\s+/, ""))}</li>`);
+        continue;
+      }
+      if (/^\d+\.\s+/.test(trimmed)) {
+        if (inUl) { out.push("</ul>"); inUl = false; }
+        if (inTable) { out.push("</tbody></table>"); inTable = false; }
+        if (!inOl) { out.push("<ol>"); inOl = true; }
+        out.push(`<li>${inline(trimmed.replace(/^\d+\.\s+/, ""))}</li>`);
+        continue;
+      }
+      // 简易表格
+      if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+        const cells = trimmed.slice(1, -1).split("|").map((c) => c.trim());
+        if (!inTable) {
+          closeLists();
+          const nextLine = (lines[i + 1] || "").trim();
+          const isSep = /^\|[\s:|-]+\|$/.test(nextLine);
+          out.push("<table><thead><tr>" + cells.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>");
+          inTable = true;
+          if (isSep) i++;
+        } else if (!/^\|[\s:|-]+\|$/.test(trimmed)) {
+          out.push("<tr>" + cells.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>");
+        }
+        continue;
+      }
+      closeLists();
+      out.push(`<p>${inline(line)}</p>`);
+    }
+    closeLists();
+
+    let html = out.join("");
+    for (let i = 0; i < codeTokens.length; i++) {
+      html = html.replace(`\x00CODE_${i}\x00`, codeTokens[i]);
+    }
+    return html;
+  }
+
+  function formatShortTime(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return String(ts).slice(0, 16);
+    const now = new Date();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    if (d.toDateString() === now.toDateString()) return `${hh}:${mm}`;
+    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+  }
+
+  function agentDisplayName(agentId) {
+    if (!agentId) return state.bootstrap?.agentName || "Hanako";
+    const hit = state.agents.find((a) => a.id === agentId);
+    return hit?.name || agentId;
+  }
+
+  // ── 智能贴底滚动（用户在底部时自动跟随，手动上滑查看前文时不抢手） ──
+  function isNearBottom() {
+    const el = els.chatScroll;
+    return (el.scrollHeight - el.scrollTop - el.clientHeight) <= 84;
+  }
+
+  function scrollToBottom(force = false) {
+    if (force || state.autoFollowBottom) {
+      els.chatScroll.scrollTop = els.chatScroll.scrollHeight;
+      if (force) state.autoFollowBottom = true;
+    }
+  }
+
+  els.chatScroll.addEventListener("scroll", () => {
+    state.autoFollowBottom = isNearBottom();
+  }, { passive: true });
+
+  // ── 渲染聊天区（支持流式增量局部更新，保留折叠状态、彻底消灭“空回复”） ──
+  let renderPending = false;
+  let streamPatchPending = false;
+
+  function scheduleRenderMessages(autoScroll = true) {
+    if (renderPending) return;
+    renderPending = true;
+    requestAnimationFrame(() => {
+      renderPending = false;
+      renderMessages(autoScroll);
+    });
+  }
+
+  function scheduleStreamPatch() {
+    if (streamPatchPending) return;
+    streamPatchPending = true;
+    requestAnimationFrame(() => {
+      streamPatchPending = false;
+      const target = state.streamMsgId ? state.messages.find((m) => m.id === state.streamMsgId) : null;
+      if (!target) return;
+      if (!state.streamDom || !state.streamDom.wrap.isConnected) {
+        if (!els.welcomeEmpty.hidden) {
+          els.welcomeEmpty.hidden = true;
+          if (els.welcomeEmpty.parentNode === els.chatInner) {
+            els.chatInner.removeChild(els.welcomeEmpty);
+          }
+        }
+        const dom = createAssistantBubbleDom(target);
+        state.streamDom = dom;
+        els.chatInner.appendChild(dom.wrap);
+      } else {
+        patchAssistantBubbleDom(state.streamDom, target);
+      }
+      scrollToBottom(false);
+    });
+  }
+
+  function createAssistantBubbleDom(m) {
+    const wrap = document.createElement("div");
+    wrap.className = "msg msg-assistant";
+    let senderEl = null;
+    if (m.sender) {
+      senderEl = document.createElement("div");
+      senderEl.className = "msg-sender";
+      senderEl.textContent = m.sender;
+      wrap.appendChild(senderEl);
+    }
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+
+    // 思考过程折叠条（默认折叠，绝不自动强制展开或合上）
+    const thinkDet = document.createElement("details");
+    thinkDet.className = "fold-block fold-thinking";
+    thinkDet.hidden = true;
+    const thinkSum = document.createElement("summary");
+    const thinkBody = document.createElement("div");
+    thinkBody.className = "fold-content";
+    thinkDet.appendChild(thinkSum);
+    thinkDet.appendChild(thinkBody);
+    bubble.appendChild(thinkDet);
+
+    // 工具调用过程折叠条（默认折叠，标题实时显示当前执行状态）
+    const toolsDet = document.createElement("details");
+    toolsDet.className = "fold-block fold-tools";
+    toolsDet.hidden = true;
+    const toolsSum = document.createElement("summary");
+    const toolsBody = document.createElement("div");
+    toolsBody.className = "fold-content";
+    toolsDet.appendChild(toolsSum);
+    toolsDet.appendChild(toolsBody);
+    bubble.appendChild(toolsDet);
+
+    // 正文 Markdown 容器
+    const md = document.createElement("div");
+    md.className = "md";
+    md.hidden = true;
+    bubble.appendChild(md);
+
+    wrap.appendChild(bubble);
+    const dom = {
+      wrap,
+      bubble,
+      thinkDet,
+      thinkSum,
+      thinkBody,
+      toolsDet,
+      toolsSum,
+      toolsBody,
+      md,
+      codeKeys: [],
+    };
+    patchAssistantBubbleDom(dom, m);
+    return dom;
+  }
+
+  function patchAssistantBubbleDom(dom, m) {
+    // 1. 思考过程（默认折叠，不干扰用户的手动展开/折叠操作）
+    const hasThinking = !!(m.thinking || m.inThinking);
+    if (hasThinking) {
+      dom.thinkDet.hidden = false;
+      const len = (m.thinking || "").length;
+      dom.thinkSum.textContent = m.inThinking
+        ? (len > 0 ? `正在思考（${len} 字）…` : "正在思考…")
+        : `思考过程（${len} 字）`;
+      dom.thinkBody.textContent = m.thinking || "";
+    } else {
+      dom.thinkDet.hidden = true;
+    }
+
+    // 2. 工具调用过程
+    const tools = Array.isArray(m.tools) ? m.tools : [];
+    if (tools.length > 0) {
+      dom.toolsDet.hidden = false;
+      const running = tools.filter((t) => !t.done);
+      dom.toolsSum.textContent = running.length > 0
+        ? `正在调用工具：${running[running.length - 1].summary || running[running.length - 1].name}…`
+        : `已调用 ${tools.length} 项工具`;
+      dom.toolsBody.innerHTML = "";
+      for (const tool of tools) {
+        const row = document.createElement("div");
+        row.className = "tool-row";
+        const nm = document.createElement("span");
+        nm.textContent = tool.summary || tool.name || "tool";
+        const st = document.createElement("span");
+        st.className = !tool.done ? "" : (tool.success ? "tool-status-ok" : "tool-status-err");
+        st.textContent = !tool.done ? "执行中…" : (tool.success ? "完成" : (tool.error || "失败"));
+        row.appendChild(nm);
+        row.appendChild(st);
+        dom.toolsBody.appendChild(row);
+      }
+    } else {
+      dom.toolsDet.hidden = true;
+    }
+
+    // 3. 正文 Markdown（彻底不显示“空回复”）
+    for (const oldKey of dom.codeKeys) {
+      codeBlockMap.delete(oldKey);
+    }
+    dom.codeKeys.length = 0;
+
+    const rendered = renderMarkdown(m.text || "", dom.codeKeys);
+    if (rendered) {
+      dom.md.hidden = false;
+      dom.md.innerHTML = rendered;
+      if (m.streaming) {
+        const cur = document.createElement("span");
+        cur.className = "typing-cursor";
+        dom.md.appendChild(cur);
+      }
+    } else if (m.streaming) {
+      if (!hasThinking && tools.length === 0) {
+        dom.md.hidden = false;
+        dom.md.innerHTML = '<span class="typing-hint">正在回复</span><span class="typing-cursor"></span>';
+      } else {
+        dom.md.hidden = true;
+        dom.md.innerHTML = "";
+      }
+    } else {
+      dom.md.hidden = true;
+      dom.md.innerHTML = "";
+    }
+    dom.bubble.classList.toggle("no-body", dom.md.hidden);
+  }
+
+  function renderMessages(forceScroll = true) {
+    const inner = els.chatInner;
+    state.streamDom = null;
+    if (state.messages.length === 0) {
+      codeBlockMap.clear();
+      codeBlockSeq = 0;
+      inner.innerHTML = "";
+      inner.appendChild(els.welcomeEmpty);
+      els.welcomeEmpty.hidden = false;
+      return;
+    }
+    els.welcomeEmpty.hidden = true;
+    codeBlockMap.clear();
+    codeBlockSeq = 0;
+    const frag = document.createDocumentFragment();
+
+    for (const m of state.messages) {
+      if (m.role === "assistant") {
+        const dom = createAssistantBubbleDom(m);
+        if (state.streamMsgId && m.id === state.streamMsgId) {
+          state.streamDom = dom;
+        }
+        frag.appendChild(dom.wrap);
+        continue;
+      }
+
+      const wrap = document.createElement("div");
+      wrap.className = `msg msg-${m.role || "user"}`;
+      if (m.sender) {
+        const sEl = document.createElement("div");
+        sEl.className = "msg-sender";
+        sEl.textContent = m.sender;
+        wrap.appendChild(sEl);
+      }
+      const bubble = document.createElement("div");
+      bubble.className = "msg-bubble";
+
+      if (m.role === "user") {
+        if (Array.isArray(m.images) && m.images.length > 0) {
+          const imgBox = document.createElement("div");
+          imgBox.className = "msg-user-imgs";
+          for (const im of m.images) {
+            const img = document.createElement("img");
+            img.src = im.previewUrl || (im.data ? `data:${im.mimeType || "image/jpeg"};base64,${im.data}` : "");
+            img.alt = "图片";
+            imgBox.appendChild(img);
+          }
+          bubble.appendChild(imgBox);
+        }
+        const t = document.createElement("div");
+        t.style.whiteSpace = "pre-wrap";
+        t.textContent = m.text || "";
+        bubble.appendChild(t);
+      } else {
+        bubble.textContent = m.text || "";
+      }
+
+      wrap.appendChild(bubble);
+      frag.appendChild(wrap);
+    }
+
+    inner.innerHTML = "";
+    inner.appendChild(frag);
+    scrollToBottom(forceScroll);
+  }
+
+  // 事件委托：代码块一键复制
+  els.chatInner.addEventListener("click", (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest("[data-copy-idx]") : null;
+    if (!btn) return;
+    const idx = Number(btn.getAttribute("data-copy-idx"));
+    const code = codeBlockMap.get(idx);
+    if (typeof code === "string") {
+      copyToClipboard(code).then((ok) => showToast(ok ? "代码已复制" : "复制失败"));
+    }
+  });
+
+  function stopStreamWatchdog() {
+    if (state.watchdogTimer) {
+      clearInterval(state.watchdogTimer);
+      state.watchdogTimer = null;
+    }
+  }
+
+  function startStreamWatchdog() {
+    if (state.watchdogTimer) return;
+    state.watchdogTimer = setInterval(() => {
+      if (!state.streaming || state.mode !== "chat" || !state.currentSession) {
+        stopStreamWatchdog();
+        return;
+      }
+      const silentMs = Date.now() - (state.lastStreamEventAt || 0);
+      if (silentMs < 7500) return;
+      state.streamDirty = true;
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        connectWs();
+      } else {
+        resumeCurrentStream(false);
+      }
+      // 两阶段省流：先查约 1~2KB 的 /api/sessions 状态，确认服务端真停了才拉全量消息
+      void reconcileCurrentSession({ checkStatusFirst: true, fetchHistoryIfIdle: true });
+    }, 5000);
+  }
+
+  function setStreaming(flag) {
+    state.streaming = !!flag;
+    els.btnSend.hidden = state.streaming;
+    els.btnStop.hidden = !state.streaming;
+    if (state.streaming) {
+      if (!state.lastStreamEventAt) state.lastStreamEventAt = Date.now();
+      startStreamWatchdog();
+    } else {
+      stopStreamWatchdog();
+    }
+  }
+
+  // ── 浅色 / 深色主题本地切换（采用 Hanako 暖纸 / 青夜色系，绝不改电脑端） ──
+  const THEME_STORAGE_KEY = "hana_lite_theme";
+  const SUN_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
+  const MOON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+  function detectInitialIsDark() {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === "dark") return true;
+      if (saved === "light") return false;
+    } catch { /* ignore */ }
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+    const hex = bg.match(/^#([0-9a-f]{6})$/i);
+    if (hex) {
+      const n = parseInt(hex[1], 16);
+      const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+      return lum < 0.5;
+    }
+    try {
+      const hostTheme = localStorage.getItem("hana-theme") || "";
+      if (/midnight|dark|deep|night/i.test(hostTheme)) return true;
+    } catch { /* ignore */ }
+    return false;
+  }
+
+  function applyLiteTheme(mode, persist) {
+    if (mode === "light" || mode === "dark") {
+      document.documentElement.setAttribute("data-lite-theme", mode);
+      if (persist) {
+        try { localStorage.setItem(THEME_STORAGE_KEY, mode); } catch { /* ignore */ }
+      }
+    }
+    const isDark = mode ? mode === "dark" : detectInitialIsDark();
+    els.btnTheme.innerHTML = isDark ? SUN_SVG : MOON_SVG;
+    els.btnTheme.title = isDark ? "切换至浅色（暖纸）" : "切换至深色（青夜）";
+  }
+
+  try {
+    const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    applyLiteTheme(savedTheme === "dark" || savedTheme === "light" ? savedTheme : null, false);
+  } catch {
+    applyLiteTheme(null, false);
+  }
+
+  // ── 移动端软键盘视口钉牢（防止 iOS Safari 聚焦输入框时页面上推导致输入框飞到顶部） ──
+  function pinVisualViewport() {
+    const vv = window.visualViewport;
+    if (!vv || window.innerWidth > 900) return;
+    document.documentElement.style.setProperty("--lan-vvh", `${Math.max(240, Math.round(vv.height))}px`);
+    document.documentElement.style.setProperty("--lan-vvt", `${Math.max(0, Math.round(vv.offsetTop || 0))}px`);
+    if (window.scrollY > 0) {
+      window.scrollTo(0, 0);
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", pinVisualViewport);
+    window.visualViewport.addEventListener("scroll", pinVisualViewport);
+  }
+  els.inputMsg.addEventListener("focus", () => {
+    setTimeout(() => {
+      pinVisualViewport();
+      els.chatScroll.scrollTop = els.chatScroll.scrollHeight;
+    }, 80);
+    setTimeout(pinVisualViewport, 300);
+  });
+  els.inputMsg.addEventListener("blur", () => {
+    setTimeout(() => {
+      window.scrollTo(0, 0);
+      pinVisualViewport();
+    }, 80);
+  });
+
+  function updateHeader() {
+    if (state.mode === "channel" && state.currentChannel) {
+      els.topTitle.textContent = `# ${state.currentChannel.name || state.currentChannel.id}`;
+      els.composerMeta.hidden = true;
+      els.btnPickImg.hidden = true;
+      els.inputMsg.placeholder = "在群聊频道中发言…";
+    } else {
+      els.topTitle.textContent = state.currentSession?.title || state.currentSession?.firstMessage || "Hanako";
+      els.composerMeta.hidden = false;
+      els.btnPickImg.hidden = false;
+      els.inputMsg.placeholder = "输入消息…";
+    }
+  }
+
+  // ── 抽屉与列表渲染 ──
+  function setDrawerOpen(open) {
+    els.drawer.classList.toggle("open", open);
+    els.drawer.setAttribute("aria-hidden", String(!open));
+    els.drawerBackdrop.hidden = !open;
+  }
+
+  function renderSessionList() {
+    els.sessionList.innerHTML = "";
+    if (!state.sessions.length) {
+      els.sessionList.innerHTML = '<div class="list-empty">暂无历史会话</div>';
+      return;
+    }
+    const curPath = state.mode === "chat" ? state.currentSession?.path : null;
+    for (const s of state.sessions) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `list-item${s.path === curPath ? " active" : ""}`;
+      const title = document.createElement("div");
+      title.className = "list-item-title";
+      if (s.listStatus?.isStreaming) {
+        const dot = document.createElement("span");
+        dot.className = "list-live-dot";
+        dot.title = "正在回复中";
+        title.appendChild(dot);
+      }
+      title.appendChild(document.createTextNode(s.title || s.firstMessage || "未命名对话"));
+      const meta = document.createElement("div");
+      meta.className = "list-item-meta";
+      meta.textContent = `${s.agentName || agentDisplayName(s.agentId)} · ${formatShortTime(s.modified)}`;
+      btn.appendChild(title);
+      btn.appendChild(meta);
+      btn.addEventListener("click", () => {
+        setDrawerOpen(false);
+        void openSession(s);
+      });
+      els.sessionList.appendChild(btn);
+    }
+  }
+
+  function renderChannelList() {
+    els.channelList.innerHTML = "";
+    els.chCount.textContent = state.channels.length ? `(${state.channels.length})` : "";
+    if (!state.channels.length) {
+      els.channelList.innerHTML = '<div class="list-empty">暂无群聊频道</div>';
+      return;
+    }
+    const curId = state.mode === "channel" ? state.currentChannel?.id : null;
+    for (const ch of state.channels) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `list-item${ch.id === curId ? " active" : ""}`;
+      const title = document.createElement("div");
+      title.className = "list-item-title";
+      title.textContent = `# ${ch.name || ch.id}`;
+      const meta = document.createElement("div");
+      meta.className = "list-item-meta";
+      meta.textContent = ch.lastMessage ? `${ch.lastSender || ""}: ${ch.lastMessage}` : `${(ch.members || []).length} 位成员`;
+      btn.appendChild(title);
+      btn.appendChild(meta);
+      btn.addEventListener("click", () => {
+        setDrawerOpen(false);
+        void openChannel(ch);
+      });
+      els.channelList.appendChild(btn);
+    }
+  }
+
+  // ── 解析历史消息（兼容字符串 content 与结构化 blocks/items） ──
+  function extractMessageText(m) {
+    if (typeof m.text === "string" && m.text) return m.text;
+    if (typeof m.content === "string") return m.content;
+    if (Array.isArray(m.content)) {
+      return m.content
+        .filter((b) => b && (b.type === "text" || typeof b.text === "string"))
+        .map((b) => b.text || "")
+        .join("\n");
+    }
+    if (Array.isArray(m.blocks)) {
+      return m.blocks
+        .filter((b) => b && b.type === "text")
+        .map((b) => b.source || b.text || "")
+        .join("\n");
+    }
+    return "";
+  }
+
+  function extractThinking(m) {
+    if (typeof m.thinking === "string" && m.thinking) return m.thinking;
+    if (Array.isArray(m.content)) {
+      return m.content
+        .filter((b) => b && (b.type === "thinking" || b.type === "reasoning"))
+        .map((b) => b.thinking || b.text || "")
+        .join("\n");
+    }
+    return "";
+  }
+
+  function extractTools(m) {
+    const out = [];
+    const seen = new Set();
+    const pushTool = (t) => {
+      if (!t || typeof t !== "object") return;
+      const id = t.id || t.toolCallId || "";
+      if (id && seen.has(id)) return;
+      if (id) seen.add(id);
+      const done = t.status === "running" || t.done === false ? false : true;
+      const success = done ? (t.success !== false && t.status !== "failed" && !t.isError) : false;
+      out.push({
+        id: id || uuid(),
+        name: t.name || "工具",
+        summary: t.summary || t.name || "工具",
+        done,
+        success,
+        ...(t.error ? { error: String(t.error) } : {}),
+      });
+    };
+    if (Array.isArray(m.toolCalls)) {
+      for (const tc of m.toolCalls) pushTool(tc);
+    }
+    if (Array.isArray(m.content)) {
+      for (const b of m.content) {
+        if (b && (b.type === "toolCall" || b.type === "tool_use")) pushTool(b);
+      }
+    }
+    if (Array.isArray(m.blocks)) {
+      for (const b of m.blocks) {
+        if (b && b.type === "tool_group" && Array.isArray(b.tools)) {
+          for (const t of b.tools) pushTool(t);
+        }
+      }
+    }
+    return out;
+  }
+
+  function extractUserImages(m) {
+    const imgs = [];
+    if (Array.isArray(m.images)) {
+      for (const im of m.images) {
+        if (im && (im.previewUrl || im.data)) imgs.push(im);
+      }
+    }
+    if (Array.isArray(m.content)) {
+      for (const b of m.content) {
+        if (b && b.type === "image" && b.data) {
+          imgs.push({ data: b.data, mimeType: b.mimeType || "image/jpeg" });
+        }
+      }
+    }
+    return imgs;
+  }
+
+  // 解析并合并同回合连续的 assistant 记录（把“思考+工具”和“最终正文”合入同一气泡，彻底杜绝空回复碎片）
+  function parseHistoryMessages(rawMsgs) {
+    const mapped = [];
+    for (const m of rawMsgs) {
+      if (!m || (m.role !== "user" && m.role !== "assistant")) continue;
+      if (m.role === "user") {
+        const displayText = typeof m.displayText === "string" && m.displayText.trim()
+          ? m.displayText
+          : extractMessageText(m);
+        const images = extractUserImages(m);
+        if (!stripInternalTags(displayText) && images.length === 0) continue;
+        mapped.push({
+          id: m.id || m.entryId || uuid(),
+          entryId: m.entryId || null,
+          clientMessageId: m.clientMessageId || null,
+          role: "user",
+          text: displayText,
+          images,
+        });
+        continue;
+      }
+
+      const text = extractMessageText(m);
+      const thinking = extractThinking(m);
+      const tools = extractTools(m);
+      const cleanText = stripInternalTags(text);
+      if (!cleanText && !thinking && tools.length === 0) continue;
+
+      const prev = mapped[mapped.length - 1];
+      const turnId = m.turnInputEntryId || null;
+      const canMergeWithPrev = !!(
+        prev &&
+        prev.role === "assistant" &&
+        (!prev.turnInputEntryId || !turnId || prev.turnInputEntryId === turnId)
+      );
+
+      if (canMergeWithPrev) {
+        if (thinking) {
+          prev.thinking = prev.thinking ? `${prev.thinking}\n\n${thinking}` : thinking;
+        }
+        if (tools.length > 0) {
+          const existingIds = new Set(prev.tools.map((x) => x.id).filter(Boolean));
+          for (const tool of tools) {
+            if (!tool.id || !existingIds.has(tool.id)) {
+              prev.tools.push(tool);
+              if (tool.id) existingIds.add(tool.id);
+            }
+          }
+        }
+        if (cleanText) {
+          prev.text = prev.text ? `${prev.text}\n\n${text}` : text;
+        }
+        if (m.entryId) prev.entryId = m.entryId;
+        if (!prev.turnInputEntryId && turnId) prev.turnInputEntryId = turnId;
+      } else {
+        mapped.push({
+          id: m.id || m.entryId || uuid(),
+          entryId: m.entryId || null,
+          turnInputEntryId: turnId,
+          role: "assistant",
+          text,
+          thinking,
+          inThinking: false,
+          tools,
+          streaming: false,
+        });
+      }
+    }
+    return mapped;
+  }
+
+  function messagesFingerprint(list) {
+    if (!Array.isArray(list) || list.length === 0) return "0";
+    return list.map((m) => (
+      `${m.role}:${(m.text || "").length}:${(m.thinking || "").length}:${(m.tools || []).length}:${m.streaming ? 1 : 0}:${(m.text || "").slice(-24)}`
+    )).join("|");
+  }
+
+  function resetStreamTracking() {
+    state.streamMsgId = null;
+    state.streamDom = null;
+    state.streamId = null;
+    state.lastSeq = 0;
+    state.lastStreamEventAt = 0;
+    state.receivedStreamChunkInTurn = false;
+    state.streamDirty = false;
+    clearTimeout(state.reconcileTimer);
+    state.reconcileTimer = null;
+  }
+
+  async function openSession(sess) {
+    state.mode = "chat";
+    state.currentSession = sess;
+    state.currentChannel = null;
+    if (sess.agentId) {
+      state.activeAgentId = sess.agentId;
+      els.selectAgent.value = sess.agentId;
+    }
+    resetStreamTracking();
+    setStreaming(false);
+    state.autoFollowBottom = true;
+    updateHeader();
+    renderSessionList();
+    renderChannelList();
+
+    els.chatInner.innerHTML = '<div class="feed-loading">正在加载对话…</div>';
+    try {
+      const data = await apiJson(`/api/sessions/messages?path=${encodeURIComponent(sess.path)}`);
+      if (!isSameSessionRef(state.currentSession, sess)) return;
+      const rawMsgs = Array.isArray(data.messages) ? data.messages : [];
+      state.messages = parseHistoryMessages(rawMsgs);
+      renderMessages(true);
+      void loadModels(sess.path);
+      void loadThinkingLevel(sess.path);
+
+      // 若该会话在电脑端正处于回复中，立即接入实时续传流
+      if (sess.listStatus?.isStreaming) {
+        setStreaming(true);
+        state.lastStreamEventAt = Date.now();
+        resumeCurrentStream(true);
+      }
+    } catch (err) {
+      showToast(`加载会话失败：${err.message}`);
+      state.messages = [];
+      renderMessages(false);
+    }
+  }
+
+  function startNewChat() {
+    state.mode = "chat";
+    state.currentSession = null;
+    state.currentChannel = null;
+    state.messages = [];
+    resetStreamTracking();
+    setStreaming(false);
+    state.autoFollowBottom = true;
+    state.activeCwd = els.selectCwd.value || state.bootstrap?.homeFolder || "";
+    updateHeader();
+    renderSessionList();
+    renderChannelList();
+    renderMessages(false);
+    void loadThinkingLevel("");
+    els.inputMsg.focus();
+  }
+
+  // ── 群聊 / 频道 ──
+  async function openChannel(ch) {
+    state.mode = "channel";
+    state.currentChannel = ch;
+    state.currentSession = null;
+    resetStreamTracking();
+    setStreaming(false);
+    state.autoFollowBottom = true;
+    updateHeader();
+    renderSessionList();
+    renderChannelList();
+
+    els.chatInner.innerHTML = '<div class="feed-loading">正在加载频道消息…</div>';
+    try {
+      const data = await apiJson(`/api/channels/${encodeURIComponent(ch.id)}?limit=40`);
+      const list = Array.isArray(data.messages) ? data.messages : (Array.isArray(data.entries) ? data.entries : []);
+      state.messages = list.map((m) => {
+        const sender = m.sender || m.author || "";
+        const isSys = sender === "system";
+        const isUser = sender === "user" || sender === state.bootstrap?.userName;
+        const bodyText = m.body || m.text || (Array.isArray(m.items) ? m.items.map((x) => x.text || "").join("\n") : "");
+        return {
+          id: m.id || uuid(),
+          role: isSys ? "system" : (isUser ? "user" : "assistant"),
+          sender: isSys ? "" : (isUser ? "我" : agentDisplayName(sender)),
+          text: bodyText,
+        };
+      });
+      renderMessages(true);
+    } catch (err) {
+      showToast(`加载频道失败：${err.message}`);
+      state.messages = [];
+      renderMessages(false);
+    }
+  }
+
+  // ── WebSocket 实时流式连接（含原生 resume_stream 断线续传 + 弱网/切后台自动对账） ──
+  function resumeCurrentStream(fromStart = false) {
+    if (state.mode !== "chat" || !state.currentSession) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      state.ws.send(JSON.stringify({
+        type: "resume_stream",
+        sessionPath: state.currentSession.path,
+        ...(state.currentSession.sessionId ? { sessionId: state.currentSession.sessionId } : {}),
+        streamId: state.streamId || null,
+        sinceSeq: fromStart ? 0 : (state.lastSeq || 0),
+      }));
+    } catch { /* ignore */ }
+  }
+
+  function connectWs(forceReconnect = false) {
+    if (!forceReconnect && state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    if (forceReconnect && state.ws) {
+      try {
+        state.ws.onclose = null;
+        state.ws.close();
+      } catch { /* ignore */ }
+      state.ws = null;
+    }
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    state.ws = ws;
+
+    ws.onopen = () => {
+      if (state.ws !== ws) return;
+      const wasDisconnected = !state.wsConnected;
+      state.wsConnected = true;
+      state.wsReconnectDelay = 1000;
+      els.wsDot.className = "ws-dot online";
+      els.drawerMeta.textContent = "已实时连接";
+      // 重连成功后，自动续传当前会话流并按需向后端对账，杜绝弱网丢帧或半路卡住
+      if (state.mode === "chat" && state.currentSession) {
+        if (wasDisconnected) {
+          state.streamDirty = true;
+        }
+        if (state.streaming) {
+          resumeCurrentStream(false);
+        }
+        if (wasDisconnected) {
+          void reconcileCurrentSession({ checkStatusFirst: true, fetchHistoryIfIdle: true });
+        }
+      }
+    };
+
+    ws.onclose = () => {
+      if (state.ws !== ws) return;
+      state.wsConnected = false;
+      if (state.streaming) state.streamDirty = true;
+      els.wsDot.className = "ws-dot err";
+      els.drawerMeta.textContent = "连接已断开，重连中…";
+      clearTimeout(state.wsTimer);
+      state.wsTimer = setTimeout(() => {
+        state.wsReconnectDelay = Math.min(8000, state.wsReconnectDelay * 1.5);
+        connectWs();
+      }, state.wsReconnectDelay);
+    };
+
+    ws.onerror = () => {
+      els.wsDot.className = "ws-dot err";
+    };
+
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      handleWsEvent(msg);
+    };
+  }
+
+  function ensureStreamMessage() {
+    let target = state.streamMsgId ? state.messages.find((m) => m.id === state.streamMsgId) : null;
+    if (!target) {
+      target = {
+        id: `stream_${uuid()}`,
+        role: "assistant",
+        text: "",
+        thinking: "",
+        inThinking: false,
+        tools: [],
+        streaming: true,
+      };
+      state.streamMsgId = target.id;
+      state.streamDom = null;
+      state.messages.push(target);
+    }
+    return target;
+  }
+
+  function isForCurrentSession(msg) {
+    if (state.mode !== "chat" || !state.currentSession) return false;
+    return isSameSessionRef(msg, state.currentSession);
+  }
+
+  // 序列号去重（防止 resume_stream 回放重复拼接字符）
+  function acceptStreamEvent(msg) {
+    if (typeof msg.streamId === "string" && msg.streamId.trim()) {
+      const sid = msg.streamId.trim();
+      if (state.streamId && state.streamId !== sid) {
+        state.lastSeq = 0;
+      }
+      state.streamId = sid;
+    }
+    if (Number.isFinite(msg.seq)) {
+      if (msg.seq <= state.lastSeq) return false;
+      state.lastSeq = msg.seq;
+    }
+    state.lastStreamEventAt = Date.now();
+    state.receivedStreamChunkInTurn = true;
+    return true;
+  }
+
+  function finishStreamingTurn(forceReconcile = false) {
+    const target = state.streamMsgId ? state.messages.find((m) => m.id === state.streamMsgId) : null;
+    if (target) {
+      target.streaming = false;
+      target.inThinking = false;
+      if (Array.isArray(target.tools)) {
+        for (const tool of target.tools) {
+          if (!tool.done) {
+            tool.done = true;
+            tool.success = true;
+          }
+        }
+      }
+      if (state.streamDom && state.streamDom.wrap.isConnected) {
+        patchAssistantBubbleDom(state.streamDom, target);
+      }
+    }
+    const needHistoryPull = !!(forceReconcile || state.streamDirty || !state.receivedStreamChunkInTurn);
+    const hasSessionInList = state.currentSession
+      ? state.sessions.some((s) => isSameSessionRef(s, state.currentSession))
+      : true;
+    state.streamMsgId = null;
+    state.streamDom = null;
+    state.receivedStreamChunkInTurn = false;
+    state.streamDirty = false;
+    setStreaming(false);
+    // 正常顺畅流完的已有会话不重复拉取全量历史，省掉弱网冗余流量
+    if (!hasSessionInList) {
+      void loadSessions();
+    }
+    if (needHistoryPull && state.mode === "chat" && state.currentSession) {
+      clearTimeout(state.reconcileTimer);
+      state.reconcileTimer = setTimeout(() => {
+        void reconcileCurrentSession({ checkStatusFirst: false, fetchHistoryIfIdle: true });
+      }, 280);
+    }
+  }
+
+  // 两阶段省流对账：优先仅请求轻量 /api/sessions (~1~2KB)，仅在确认已结束或需补全时才拉 /api/sessions/messages
+  async function reconcileCurrentSession(opts = {}) {
+    const { checkStatusFirst = true, fetchHistoryIfIdle = true } = typeof opts === "boolean"
+      ? { checkStatusFirst: opts, fetchHistoryIfIdle: true }
+      : opts;
+    if (state.reconciling || state.mode !== "chat" || !state.currentSession?.path) return;
+    const targetSession = state.currentSession;
+    state.reconciling = true;
+    try {
+      let serverIsStreaming = null;
+      if (checkStatusFirst) {
+        const sessData = await apiJson("/api/sessions").catch(() => null);
+        if (!isSameSessionRef(state.currentSession, targetSession)) return;
+        if (sessData) {
+          const list = Array.isArray(sessData) ? sessData : (Array.isArray(sessData.sessions) ? sessData.sessions : []);
+          if (list.length > 0) {
+            state.sessions = list.slice(0, 40);
+            renderSessionList();
+            const hit = list.find((s) => isSameSessionRef(s, targetSession));
+            if (hit && hit.listStatus && typeof hit.listStatus.isStreaming === "boolean") {
+              serverIsStreaming = hit.listStatus.isStreaming;
+              state.currentSession.listStatus = hit.listStatus;
+            }
+          }
+        }
+        // 情况 A：服务端仍在生成中 -> 只发 100 字节的 resume_stream 续传指令，绝不拉取全量历史！
+        if (serverIsStreaming === true) {
+          setStreaming(true);
+          state.lastStreamEventAt = Date.now();
+          resumeCurrentStream(false);
+          return;
+        }
+      }
+
+      // 情况 B：服务端已结束（或仅在发生断连/切后台/中止后按需补全）
+      const justSentPrompt = state.streaming && !state.receivedStreamChunkInTurn && (Date.now() - state.lastPromptSentAt < 4500);
+      if (justSentPrompt && serverIsStreaming === false) {
+        return;
+      }
+      if (state.streaming && checkStatusFirst && serverIsStreaming !== false && (Date.now() - state.lastStreamEventAt < 1500)) {
+        return;
+      }
+
+      if (fetchHistoryIfIdle) {
+        const msgData = await apiJson(`/api/sessions/messages?path=${encodeURIComponent(targetSession.path)}`);
+        if (!isSameSessionRef(state.currentSession, targetSession)) return;
+        const rawMsgs = Array.isArray(msgData?.messages) ? msgData.messages : [];
+        const serverMsgs = parseHistoryMessages(rawMsgs);
+        if (serverMsgs.length > 0 || !state.streaming) {
+          const curFp = messagesFingerprint(state.messages);
+          const srvFp = messagesFingerprint(serverMsgs);
+          if (curFp !== srvFp) {
+            state.messages = serverMsgs;
+            state.streamMsgId = null;
+            state.streamDom = null;
+            renderMessages(false);
+          }
+        }
+      }
+      if (state.streaming && (serverIsStreaming === false || !checkStatusFirst)) {
+        state.streamMsgId = null;
+        state.streamDom = null;
+        state.receivedStreamChunkInTurn = false;
+        state.streamDirty = false;
+        setStreaming(false);
+      }
+    } catch {
+      /* 弱网偶发失败静默忽略，下次看门狗或重连再同步 */
+    } finally {
+      state.reconciling = false;
+    }
+  }
+
+  function handleWsEvent(msg) {
+    if (!msg || typeof msg !== "object") return;
+    const t = msg.type;
+
+    // 1. 权限与操作审批事件（跨会话全局提醒）
+    if (t === "pending_decision_upserted" && msg.decision) {
+      showApproval(msg.decision);
+      return;
+    }
+    if (t === "pending_decision_settled" || t === "node_operation_approval_resolved") {
+      const resolvedId = msg.id || msg.confirmId || msg.decision?.id;
+      if (state.pendingApproval && (!resolvedId || state.pendingApproval.id === resolvedId)) {
+        hideApproval();
+      }
+      return;
+    }
+
+    // 2. 群聊新消息实时推送
+    if (t === "channel_new_message" && msg.channelName && msg.message) {
+      if (state.mode === "channel" && state.currentChannel?.id === msg.channelName) {
+        const m = msg.message;
+        const sender = m.sender || "";
+        const isUser = sender === "user" || sender === state.bootstrap?.userName;
+        if (!isUser) {
+          state.messages.push({
+            id: m.id || uuid(),
+            role: sender === "system" ? "system" : "assistant",
+            sender: sender === "system" ? "" : agentDisplayName(sender),
+            text: m.body || m.text || "",
+          });
+          scheduleRenderMessages(false);
+        }
+      }
+      return;
+    }
+
+    // 3. 全局会话列表状态更新（含电脑端/其他端流式起止状态广播）
+    if (t === "session_list_status" && msg.listStatus) {
+      const hit = state.sessions.find((s) => isSameSessionRef(s, msg));
+      if (hit) {
+        hit.listStatus = msg.listStatus;
+        renderSessionList();
+      }
+      if (isForCurrentSession(msg)) {
+        state.currentSession.listStatus = msg.listStatus;
+        if (msg.listStatus.isStreaming === false && state.streaming) {
+          finishStreamingTurn(false);
+        } else if (msg.listStatus.isStreaming === true && !state.streaming) {
+          setStreaming(true);
+          state.lastStreamEventAt = Date.now();
+          resumeCurrentStream(false);
+        }
+      }
+      return;
+    }
+
+    // 4. 以下仅处理当前打开会话的事件
+    if (!isForCurrentSession(msg)) return;
+
+    // 电脑端或其他设备在当前会话发送了用户消息 -> 实时同步上屏
+    if (t === "session_user_message" && msg.message) {
+      const cmid = msg.clientMessageId || msg.message.clientMessageId || "";
+      if (cmid && state.messages.some((m) => m.clientMessageId === cmid || m.id === cmid)) {
+        return;
+      }
+      const userText = msg.message.displayText || msg.message.text || extractMessageText(msg.message);
+      if (userText) {
+        state.messages.push({
+          id: msg.message.id || cmid || uuid(),
+          clientMessageId: cmid || null,
+          role: "user",
+          text: userText,
+          images: extractUserImages(msg.message),
+        });
+        state.streamMsgId = null;
+        state.streamDom = null;
+        state.autoFollowBottom = true;
+        renderMessages(true);
+      }
+      return;
+    }
+
+    // 流式分片事件（全部走序列号去重 + 局部 DOM 增量更新）
+    if (t === "text_delta") {
+      if (!acceptStreamEvent(msg)) return;
+      setStreaming(true);
+      const target = ensureStreamMessage();
+      target.inThinking = false;
+      target.text += msg.delta || "";
+      scheduleStreamPatch();
+    } else if (t === "thinking_start") {
+      if (!acceptStreamEvent(msg)) return;
+      setStreaming(true);
+      const target = ensureStreamMessage();
+      target.inThinking = true;
+      if (target.thinking) target.thinking += "\n\n";
+      scheduleStreamPatch();
+    } else if (t === "thinking_delta") {
+      if (!acceptStreamEvent(msg)) return;
+      setStreaming(true);
+      const target = ensureStreamMessage();
+      target.inThinking = true;
+      target.thinking += msg.delta || "";
+      scheduleStreamPatch();
+    } else if (t === "thinking_end") {
+      if (!acceptStreamEvent(msg)) return;
+      const target = ensureStreamMessage();
+      target.inThinking = false;
+      scheduleStreamPatch();
+    } else if (t === "tool_start") {
+      if (!acceptStreamEvent(msg)) return;
+      setStreaming(true);
+      const target = ensureStreamMessage();
+      target.inThinking = false;
+      const tid = msg.toolCallId || msg.id || uuid();
+      if (!target.tools.some((x) => x.id === tid)) {
+        target.tools.push({
+          id: tid,
+          name: msg.name || "工具",
+          summary: msg.summary || msg.name || "工具",
+          done: false,
+          success: false,
+        });
+      }
+      scheduleStreamPatch();
+    } else if (t === "tool_end") {
+      if (!acceptStreamEvent(msg)) return;
+      const target = ensureStreamMessage();
+      const tid = msg.toolCallId || msg.id;
+      const hit = [...target.tools].reverse().find((x) => (!tid && !x.done) || x.id === tid || x.name === msg.name);
+      if (hit) {
+        hit.done = true;
+        hit.success = !!msg.success;
+        if (msg.error) hit.error = msg.error;
+      }
+      scheduleStreamPatch();
+    } else if (
+      t === "stream_turn_end" ||
+      t === "agent_end" ||
+      t === "turn_end" ||
+      t === "stream_end" ||
+      t === "abort_result"
+    ) {
+      if (typeof msg.streamId === "string" && msg.streamId.trim()) {
+        state.streamId = msg.streamId.trim();
+      }
+      if (Number.isFinite(msg.seq) && msg.seq > state.lastSeq) {
+        state.lastSeq = msg.seq;
+      }
+      // abort_result 强制核对一次落盘，正常 stream_turn_end 若全程无断线则零额外流量直接收尾
+      finishStreamingTurn(t === "abort_result");
+    } else if (t === "status") {
+      if (typeof msg.streamId === "string" && msg.streamId.trim()) {
+        if (state.streamId && state.streamId !== msg.streamId.trim()) {
+          state.lastSeq = 0;
+        }
+        state.streamId = msg.streamId.trim();
+      }
+      if (msg.isStreaming === true || msg.status === "streaming") {
+        state.lastStreamEventAt = Date.now();
+        setStreaming(true);
+      } else if (msg.isStreaming === false || msg.status === "idle") {
+        finishStreamingTurn(false);
+      }
+    } else if (t === "error") {
+      finishStreamingTurn(false);
+      showToast(msg.message || "请求发生错误");
+    }
+  }
+
+  // ── 审批处理 ──
+  function showApproval(decision) {
+    const id = decision.id || decision.confirmId;
+    if (!id) return;
+    const kind = decision.kind || "node_operation_approval";
+    const title = decision.title || decision.toolName || decision.summary || "助手请求执行操作";
+    const detail = decision.description || decision.command || decision.detail || JSON.stringify(decision.payload || "").slice(0, 260);
+    state.pendingApproval = { id, kind, title, detail, raw: decision };
+    els.approvalTitle.textContent = title;
+    els.approvalDetail.textContent = detail;
+    els.approvalBar.hidden = false;
+  }
+
+  function hideApproval() {
+    state.pendingApproval = null;
+    els.approvalBar.hidden = true;
+  }
+
+  async function resolveApproval(allow) {
+    const cur = state.pendingApproval;
+    if (!cur) return;
+    els.btnApprovalAllow.disabled = true;
+    els.btnApprovalDeny.disabled = true;
+    try {
+      const isNodeOp = cur.kind === "node_operation_approval";
+      const url = isNodeOp
+        ? `/api/node-operation-approvals/${encodeURIComponent(cur.id)}`
+        : `/api/pending-decisions/${encodeURIComponent(cur.kind)}/${encodeURIComponent(cur.id)}/answer`;
+      const body = isNodeOp
+        ? { action: allow ? "confirmed" : "rejected", value: cur.raw?.approval ? { approval: cur.raw.approval } : undefined }
+        : { optionId: allow ? "approve" : "deny", surface: "session" };
+      await apiJson(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      showToast(allow ? "已允许执行" : "已拒绝操作");
+      hideApproval();
+    } catch (err) {
+      showToast(`审批提交失败：${err.message}`);
+    } finally {
+      els.btnApprovalAllow.disabled = false;
+      els.btnApprovalDeny.disabled = false;
+    }
+  }
+
+  // ── 本地 Canvas 智能压缩图片（把 5MB 照片压到 ~120KB，弱网 1 秒发出） ──
+  function compressImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("读取图片失败"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("图片解码失败"));
+        img.onload = () => {
+          const maxSide = 1280;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxSide || h > maxSide) {
+            const ratio = Math.min(maxSide / w, maxSide / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+          const base64 = dataUrl.split(",")[1] || "";
+          const sizeKb = Math.max(1, Math.round((base64.length * 0.75) / 1024));
+          resolve({
+            id: uuid(),
+            data: base64,
+            mimeType: "image/jpeg",
+            previewUrl: dataUrl,
+            sizeKb,
+          });
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderPendingImages() {
+    els.imgStrip.innerHTML = "";
+    els.imgStrip.hidden = state.pendingImages.length === 0;
+    for (const im of state.pendingImages) {
+      const chip = document.createElement("div");
+      chip.className = "img-chip";
+      const preview = document.createElement("img");
+      preview.src = im.previewUrl;
+      preview.alt = "待发图片";
+      const info = document.createElement("span");
+      info.textContent = `${im.sizeKb} KB`;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.addEventListener("click", () => {
+        state.pendingImages = state.pendingImages.filter((x) => x.id !== im.id);
+        renderPendingImages();
+      });
+      chip.appendChild(preview);
+      chip.appendChild(info);
+      chip.appendChild(rm);
+      els.imgStrip.appendChild(chip);
+    }
+  }
+
+  // ── 发送消息（会话 / 群聊频道） ──
+  async function sendMessage(overrideText = null, feedContext = null) {
+    const text = (overrideText != null ? overrideText : els.inputMsg.value).trim();
+    const images = state.pendingImages.slice();
+    if (!text && images.length === 0) return;
+
+    if (state.mode === "channel" && state.currentChannel) {
+      els.inputMsg.value = "";
+      autoResizeInput();
+      state.messages.push({ id: uuid(), role: "user", sender: "我", text });
+      renderMessages(true);
+      try {
+        await apiJson(`/api/channels/${encodeURIComponent(state.currentChannel.id)}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: text }),
+        });
+      } catch (err) {
+        showToast(`频道发送失败：${err.message}`);
+      }
+      return;
+    }
+
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      showToast("实时连接尚未就绪，正在重连…");
+      connectWs();
+      return;
+    }
+
+    if (overrideText == null) {
+      els.inputMsg.value = "";
+      autoResizeInput();
+    }
+    state.pendingImages = [];
+    renderPendingImages();
+
+    // 若尚未建立会话，先调用 /api/sessions/new-detached 创建新会话
+    if (!state.currentSession) {
+      try {
+        const agentId = state.activeAgentId || state.agents[0]?.id || "hanako";
+        const cwd = els.selectCwd.value || state.activeCwd || state.bootstrap?.homeFolder || "";
+        const created = await apiJson("/api/sessions/new-detached", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agentId,
+            firstMessage: text || "[图片]",
+            ...(cwd ? { cwd } : {}),
+            namespace: "home",
+            recordWorkspaceHistory: true,
+          }),
+        });
+        if (!created?.sessionId || !created?.path) {
+          throw new Error("创建会话返回异常");
+        }
+        state.currentSession = {
+          sessionId: created.sessionId,
+          path: created.path,
+          title: text.slice(0, 28) || "新对话",
+          agentId,
+          cwd: created.cwd || cwd,
+        };
+        updateHeader();
+        void loadSessions();
+      } catch (err) {
+        showToast(`创建会话失败：${err.message}`);
+        return;
+      }
+    }
+
+    const clientMessageId = `lite-${uuid()}`;
+    state.messages.push({
+      id: clientMessageId,
+      clientMessageId,
+      role: "user",
+      text: text || "[图片]",
+      images,
+    });
+    state.streamMsgId = null;
+    state.streamDom = null;
+    state.receivedStreamChunkInTurn = false;
+    state.streamDirty = false;
+    state.lastPromptSentAt = Date.now();
+    state.lastStreamEventAt = Date.now();
+    state.autoFollowBottom = true;
+    ensureStreamMessage();
+    setStreaming(true);
+    renderMessages(true);
+
+    const payload = {
+      type: "prompt",
+      clientMessageId,
+      text: text || "请查看这张图片",
+      sessionId: state.currentSession.sessionId,
+      sessionPath: state.currentSession.path,
+      displayMessage: { text: text || "[图片]" },
+    };
+    if (images.length > 0) {
+      payload.images = images.map((im) => ({ type: "image", data: im.data, mimeType: im.mimeType }));
+    }
+    if (feedContext?.itemId) {
+      payload.feedItemId = feedContext.itemId;
+      payload.feedRevision = feedContext.revision || 1;
+      payload.clientKind = "mobile";
+    }
+
+    try {
+      state.ws.send(JSON.stringify(payload));
+    } catch (err) {
+      if (state.streamMsgId) {
+        state.messages = state.messages.filter((m) => m.id !== state.streamMsgId);
+      }
+      state.streamMsgId = null;
+      state.streamDom = null;
+      setStreaming(false);
+      renderMessages(true);
+      showToast(`发送失败：${err.message}`);
+    }
+  }
+
+  function stopStreaming() {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.currentSession) {
+      finishStreamingTurn(true);
+      return;
+    }
+    try {
+      state.ws.send(JSON.stringify({
+        type: "abort",
+        sessionId: state.currentSession.sessionId,
+        sessionPath: state.currentSession.path,
+      }));
+    } catch { /* ignore */ }
+    finishStreamingTurn(true);
+  }
+
+  // ── 数据加载（按需轻量化） ──
+  async function loadSessions() {
+    try {
+      const data = await apiJson("/api/sessions");
+      const list = Array.isArray(data) ? data : (Array.isArray(data?.sessions) ? data.sessions : []);
+      state.sessions = list.slice(0, 40);
+      renderSessionList();
+    } catch { /* ignore */ }
+  }
+
+  async function loadChannels() {
+    try {
+      const data = await apiJson("/api/channels");
+      state.channels = Array.isArray(data?.channels) ? data.channels : (Array.isArray(data) ? data : []);
+      renderChannelList();
+    } catch { /* ignore */ }
+  }
+
+  const THINKING_LABELS = {
+    off: "思考 · 关",
+    none: "思考 · 关",
+    minimal: "思考 · 极低",
+    low: "思考 · 低",
+    medium: "思考 · 中",
+    high: "思考 · 高",
+    max: "思考 · 极高",
+    xhigh: "思考 · 极高",
+    auto: "思考 · 自动",
+  };
+
+  function renderThinkingOptions(levels, currentLevel) {
+    const list = Array.isArray(levels) && levels.length > 0
+      ? levels
+      : ["off", "low", "medium", "high", "max"];
+    els.selectThinking.innerHTML = "";
+    for (const lv of list) {
+      const opt = document.createElement("option");
+      opt.value = lv;
+      opt.textContent = THINKING_LABELS[lv] || `思考 · ${lv}`;
+      els.selectThinking.appendChild(opt);
+    }
+    const target = currentLevel && list.includes(currentLevel) ? currentLevel : (list.includes(state.thinkingLevel) ? state.thinkingLevel : list[0]);
+    if (target) {
+      els.selectThinking.value = target;
+      state.thinkingLevel = target;
+    }
+  }
+
+  async function loadThinkingLevel(sessionPath = "") {
+    try {
+      const qs = sessionPath
+        ? `?sessionPath=${encodeURIComponent(sessionPath)}`
+        : `?newSession=1&agentId=${encodeURIComponent(state.activeAgentId || "hanako")}`;
+      const data = await apiJson(`/api/session-thinking-level${qs}`);
+      if (typeof data?.thinkingLevel === "string" && data.thinkingLevel) {
+        state.thinkingLevel = data.thinkingLevel;
+      }
+    } catch { /* ignore */ }
+    const [prov, mid] = String(els.selectModel.value || "").split("::");
+    const activeModel = state.models.find((m) => m.id === mid && (!prov || m.provider === prov));
+    renderThinkingOptions(activeModel?.thinkingLevels, state.thinkingLevel);
+  }
+
+  async function loadModels(sessionPath = "") {
+    try {
+      const qs = sessionPath ? `?sessionPath=${encodeURIComponent(sessionPath)}` : "";
+      const data = await apiJson(`/api/models${qs}`);
+      const list = Array.isArray(data?.models) ? data.models : [];
+      state.models = list;
+      els.selectModel.innerHTML = "";
+      if (!list.length) {
+        els.selectModel.hidden = true;
+        return;
+      }
+      els.selectModel.hidden = false;
+      const curId = data?.current?.id || data?.activeModel?.id || list.find((m) => m.isCurrent)?.id || "";
+      const curProv = data?.current?.provider || data?.activeModel?.provider || list.find((m) => m.isCurrent)?.provider || "";
+      let activeModel = null;
+      for (const m of list) {
+        const opt = document.createElement("option");
+        opt.value = `${m.provider || ""}::${m.id}`;
+        opt.textContent = m.name || m.id;
+        if (m.id === curId && (!curProv || m.provider === curProv)) {
+          opt.selected = true;
+          activeModel = m;
+        }
+        els.selectModel.appendChild(opt);
+      }
+      renderThinkingOptions(activeModel?.thinkingLevels, state.thinkingLevel || activeModel?.defaultThinkingLevel);
+    } catch {
+      els.selectModel.hidden = true;
+    }
+  }
+
+  async function loadBootstrap() {
+    try {
+      const [boot, agentsRes, permRes] = await Promise.all([
+        apiJson("/api/mobile/bootstrap").catch(() => ({})),
+        apiJson("/api/agents").catch(() => ({ agents: [] })),
+        apiJson("/api/preferences/session-permission-default").catch(() => ({ permissionMode: "default" })),
+      ]);
+      state.bootstrap = boot || {};
+      const agents = Array.isArray(agentsRes?.agents) ? agentsRes.agents : (Array.isArray(boot?.agents) ? boot.agents : []);
+      state.agents = agents;
+      state.activeAgentId = boot?.currentAgentId || agents[0]?.id || "hanako";
+      state.activeCwd = boot?.homeFolder || (Array.isArray(boot?.cwdHistory) ? boot.cwdHistory[0] : "") || "";
+      if (typeof boot?.thinkingLevel === "string" && boot.thinkingLevel) {
+        state.thinkingLevel = boot.thinkingLevel;
+      }
+
+      els.selectAgent.innerHTML = "";
+      for (const a of agents) {
+        const opt = document.createElement("option");
+        opt.value = a.id;
+        opt.textContent = a.name || a.id;
+        if (a.id === state.activeAgentId) opt.selected = true;
+        els.selectAgent.appendChild(opt);
+      }
+
+      els.selectCwd.innerHTML = "";
+      const cwds = Array.from(new Set([boot?.homeFolder, ...(boot?.cwdHistory || [])].filter(Boolean)));
+      if (cwds.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "默认目录";
+        els.selectCwd.appendChild(opt);
+      } else {
+        for (const c of cwds) {
+          const opt = document.createElement("option");
+          opt.value = c;
+          const shortName = c.split(/[\\/]/).filter(Boolean).pop() || c;
+          opt.textContent = `${shortName} (${c})`;
+          if (c === state.activeCwd) opt.selected = true;
+          els.selectCwd.appendChild(opt);
+        }
+      }
+      if (permRes?.permissionMode) {
+        els.selectPerm.value = permRes.permissionMode === "operate" ? "operate" : "default";
+      }
+      renderThinkingOptions(null, state.thinkingLevel);
+      updateHeader();
+    } catch (err) {
+      showToast(`初始化失败：${err.message}`);
+    }
+  }
+
+  // ── 纯文字版自带「日报」（零大图、仅 ~1.5KB JSON/篇） ──
+  async function loadFeedSlate(silent = false) {
+    try {
+      const data = await apiJson("/api/feed/slate?clientKind=mobile");
+      state.feedItems = Array.isArray(data?.items) ? data.items : [];
+      state.feedLoaded = true;
+      const hasUnread = state.feedItems.some((x) => x.unread !== false);
+      els.feedBadge.hidden = !hasUnread;
+      if (!silent) {
+        if (state.feedIdx >= state.feedItems.length) state.feedIdx = 0;
+        await renderCurrentFeedArticle();
+      }
+    } catch (err) {
+      if (!silent) {
+        els.feedBody.innerHTML = `<div class="feed-loading">日报加载失败：${escHtml(err.message)}</div>`;
+        els.feedFoot.hidden = true;
+      }
+    }
+  }
+
+  async function renderCurrentFeedArticle() {
+    if (!state.feedItems.length) {
+      els.feedCounter.textContent = "";
+      els.feedBody.innerHTML = '<div class="feed-loading">今日暂无新的自带日报内容</div>';
+      els.feedFoot.hidden = true;
+      return;
+    }
+    const item = state.feedItems[state.feedIdx];
+    els.feedCounter.textContent = `${state.feedIdx + 1} / ${state.feedItems.length}`;
+    els.feedFoot.hidden = false;
+    els.btnFeedPrev.disabled = state.feedIdx <= 0;
+    els.btnFeedNext.disabled = state.feedIdx >= state.feedItems.length - 1;
+    els.btnFeedFav.textContent = item.favorite ? "★ 已收藏" : "☆ 收藏";
+    els.btnFeedFav.classList.toggle("active", !!item.favorite);
+
+    let article = state.feedCache.get(item.itemId);
+    if (!article) {
+      els.feedBody.innerHTML = '<div class="feed-loading">正在提取纯文字日报…</div>';
+      try {
+        article = await apiJson(`/_lan/feed-lite/${encodeURIComponent(item.itemId)}`);
+        state.feedCache.set(item.itemId, article);
+      } catch (err) {
+        els.feedBody.innerHTML = `<div class="feed-loading">正文加载失败：${escHtml(err.message)}</div>`;
+        return;
+      }
+    }
+
+    const parts = [];
+    const eyebrow = article.eyebrow || (item.source?.displayName ? `${item.source.displayName} · 每日日报` : "每日日报");
+    parts.push(`<div class="feed-eyebrow">${escHtml(eyebrow)}</div>`);
+    parts.push(`<h2 class="feed-title">${escHtml(article.title || item.title || "每日日报")}</h2>`);
+    if (article.line) {
+      parts.push(`<div class="feed-lead">${escHtml(article.line)}</div>`);
+    }
+    for (const p of article.body || []) {
+      parts.push(`<p class="feed-para">${escHtml(p)}</p>`);
+    }
+    if (Array.isArray(article.facts) && article.facts.length > 0) {
+      parts.push('<div class="feed-facts">' + article.facts.map((f) => (
+        `<div><div class="feed-fact-k">${escHtml(f.k)}</div><div class="feed-fact-v">${escHtml(f.v)}</div></div>`
+      )).join("") + "</div>");
+    }
+    if (article.sourceNote) {
+      parts.push(`<div class="feed-source">${escHtml(article.sourceNote)}</div>`);
+    }
+    const asks = Array.isArray(article.asks) && article.asks.length > 0
+      ? article.asks
+      : (item.ask ? [item.ask] : []);
+    if (asks.length > 0) {
+      parts.push('<div class="feed-asks">' + asks.map((q) => (
+        `<button type="button" class="feed-ask-chip" data-feed-ask="${escHtml(q)}">${escHtml(q)}</button>`
+      )).join("") + "</div>");
+    }
+    els.feedBody.innerHTML = parts.join("");
+    els.feedBody.scrollTop = 0;
+  }
+
+  function startFeedDiscussion(promptText) {
+    const item = state.feedItems[state.feedIdx];
+    const article = item ? state.feedCache.get(item.itemId) : null;
+    els.feedSheet.hidden = true;
+    startNewChat();
+    const title = article?.title || item?.title || "这篇日报";
+    const finalPrompt = promptText
+      ? `关于日报《${title}》：${promptText}`
+      : `我想和你聊聊今天这篇日报《${title}》`;
+    void sendMessage(finalPrompt, item ? { itemId: item.itemId, revision: item.revision } : null);
+  }
+
+  // ── 输入框自适应高度 ──
+  function autoResizeInput() {
+    els.inputMsg.style.height = "auto";
+    els.inputMsg.style.height = Math.min(120, Math.max(36, els.inputMsg.scrollHeight)) + "px";
+  }
+
+  // ── 事件绑定 ──
+  els.btnDrawer.addEventListener("click", () => {
+    setDrawerOpen(true);
+    void loadSessions();
+    void loadChannels();
+  });
+  els.btnDrawerClose.addEventListener("click", () => setDrawerOpen(false));
+  els.drawerBackdrop.addEventListener("click", () => setDrawerOpen(false));
+  els.btnNewTop.addEventListener("click", startNewChat);
+  els.btnNewChat.addEventListener("click", () => { setDrawerOpen(false); startNewChat(); });
+  els.btnOpenHistoryWelcome.addEventListener("click", () => { setDrawerOpen(true); void loadSessions(); });
+
+  els.dtabSessions.addEventListener("click", () => {
+    els.dtabSessions.classList.add("active");
+    els.dtabChannels.classList.remove("active");
+    els.sessionList.hidden = false;
+    els.channelList.hidden = true;
+  });
+  els.dtabChannels.addEventListener("click", () => {
+    els.dtabChannels.classList.add("active");
+    els.dtabSessions.classList.remove("active");
+    els.channelList.hidden = false;
+    els.sessionList.hidden = true;
+    void loadChannels();
+  });
+
+  els.btnTheme.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-lite-theme");
+    const isDark = cur ? cur === "dark" : detectInitialIsDark();
+    const next = isDark ? "light" : "dark";
+    applyLiteTheme(next, true);
+    showToast(next === "dark" ? "已切换深色（青夜）" : "已切换浅色（暖纸）");
+  });
+
+  els.selectAgent.addEventListener("change", () => {
+    state.activeAgentId = els.selectAgent.value;
+    updateHeader();
+    void loadThinkingLevel(state.currentSession?.path || "");
+  });
+  els.selectCwd.addEventListener("change", () => {
+    state.activeCwd = els.selectCwd.value;
+  });
+
+  els.selectModel.addEventListener("change", async () => {
+    const [provider, modelId] = String(els.selectModel.value || "").split("::");
+    if (!modelId) return;
+    const hit = state.models.find((m) => m.id === modelId && (!provider || m.provider === provider));
+    if (hit) renderThinkingOptions(hit.thinkingLevels, state.thinkingLevel || hit.defaultThinkingLevel);
+    if (!state.currentSession?.path) {
+      showToast("发送首条消息后将使用所选模型");
+      return;
+    }
+    try {
+      await apiJson("/api/models/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionPath: state.currentSession.path, modelId, provider }),
+      });
+      showToast(`已切换模型：${modelId}`);
+      void loadThinkingLevel(state.currentSession.path);
+    } catch (err) {
+      showToast(`切换模型失败：${err.message}`);
+    }
+  });
+
+  els.selectThinking.addEventListener("change", async () => {
+    const level = els.selectThinking.value;
+    state.thinkingLevel = level;
+    if (!state.currentSession?.path) {
+      showToast(`已设定思考强度：${THINKING_LABELS[level] || level}`);
+      return;
+    }
+    try {
+      await apiJson("/api/session-thinking-level", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionPath: state.currentSession.path, level }),
+      });
+      showToast(`已调整为 ${THINKING_LABELS[level] || level}`);
+    } catch (err) {
+      showToast(`调整思考强度失败：${err.message}`);
+    }
+  });
+
+  els.selectPerm.addEventListener("change", async () => {
+    const mode = els.selectPerm.value;
+    try {
+      await apiJson("/api/session-permission-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode,
+          currentSessionOnly: !!state.currentSession?.sessionId,
+          ...(state.currentSession?.sessionId ? { sessionId: state.currentSession.sessionId } : {}),
+        }),
+      });
+      showToast(mode === "operate" ? "已切换为自动执行模式" : "已切换为操作前询问确认");
+    } catch (err) {
+      showToast(`切换权限失败：${err.message}`);
+    }
+  });
+
+  els.btnPickImg.addEventListener("click", () => els.fileImage.click());
+  els.fileImage.addEventListener("change", async () => {
+    const files = Array.from(els.fileImage.files || []).slice(0, 4);
+    els.fileImage.value = "";
+    for (const f of files) {
+      try {
+        const compressed = await compressImageFile(f);
+        state.pendingImages.push(compressed);
+      } catch (err) {
+        showToast(err.message || "图片处理失败");
+      }
+    }
+    renderPendingImages();
+  });
+
+  els.inputMsg.addEventListener("input", autoResizeInput);
+  els.inputMsg.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && window.innerWidth > 768) {
+      ev.preventDefault();
+      void sendMessage();
+    }
+  });
+  els.composerForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    void sendMessage();
+  });
+  els.btnStop.addEventListener("click", stopStreaming);
+
+  els.btnApprovalAllow.addEventListener("click", () => resolveApproval(true));
+  els.btnApprovalDeny.addEventListener("click", () => resolveApproval(false));
+
+  // 日报弹窗交互（含左右滑切篇）
+  const openFeedModal = () => {
+    els.feedSheet.hidden = false;
+    if (!state.feedLoaded) {
+      void loadFeedSlate(false);
+    } else {
+      void renderCurrentFeedArticle();
+    }
+  };
+  els.btnFeed.addEventListener("click", openFeedModal);
+  els.btnOpenFeedWelcome.addEventListener("click", openFeedModal);
+  els.btnFeedClose.addEventListener("click", () => { els.feedSheet.hidden = true; });
+  els.feedSheet.addEventListener("click", (ev) => {
+    if (ev.target === els.feedSheet) els.feedSheet.hidden = true;
+  });
+  els.btnFeedRefresh.addEventListener("click", () => {
+    state.feedCache.clear();
+    void loadFeedSlate(false);
+  });
+  els.btnFeedPrev.addEventListener("click", () => {
+    if (state.feedIdx > 0) { state.feedIdx--; void renderCurrentFeedArticle(); }
+  });
+  els.btnFeedNext.addEventListener("click", () => {
+    if (state.feedIdx < state.feedItems.length - 1) { state.feedIdx++; void renderCurrentFeedArticle(); }
+  });
+  els.btnFeedFav.addEventListener("click", async () => {
+    const item = state.feedItems[state.feedIdx];
+    if (!item) return;
+    const next = !item.favorite;
+    try {
+      await apiJson(`/api/feed/items/${encodeURIComponent(item.itemId)}/favorite`, {
+        method: next ? "PUT" : "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientKind: "mobile" }),
+      });
+      item.favorite = next;
+      els.btnFeedFav.textContent = next ? "★ 已收藏" : "☆ 收藏";
+      els.btnFeedFav.classList.toggle("active", next);
+      showToast(next ? "已收藏该日报" : "已取消收藏");
+    } catch (err) {
+      showToast(`操作失败：${err.message}`);
+    }
+  });
+  els.btnFeedHide.addEventListener("click", async () => {
+    const item = state.feedItems[state.feedIdx];
+    if (!item) return;
+    try {
+      await apiJson(`/api/feed/items/${encodeURIComponent(item.itemId)}/hide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientKind: "mobile" }),
+      });
+      state.feedItems.splice(state.feedIdx, 1);
+      if (state.feedIdx >= state.feedItems.length) state.feedIdx = Math.max(0, state.feedItems.length - 1);
+      showToast("已隐藏该条日报");
+      void renderCurrentFeedArticle();
+    } catch (err) {
+      showToast(`隐藏失败：${err.message}`);
+    }
+  });
+  els.btnFeedChat.addEventListener("click", () => startFeedDiscussion(""));
+  els.feedBody.addEventListener("click", (ev) => {
+    const chip = ev.target instanceof Element ? ev.target.closest("[data-feed-ask]") : null;
+    if (chip) startFeedDiscussion(chip.getAttribute("data-feed-ask") || "");
+  });
+
+  // 日报正文支持水平左右轻滑切换上一篇 / 下一篇
+  let feedSwipeX = 0, feedSwipeY = 0;
+  els.feedBody.addEventListener("touchstart", (ev) => {
+    if (ev.touches.length !== 1) return;
+    feedSwipeX = ev.touches[0].clientX;
+    feedSwipeY = ev.touches[0].clientY;
+  }, { passive: true });
+  els.feedBody.addEventListener("touchend", (ev) => {
+    if (!ev.changedTouches.length) return;
+    const dx = ev.changedTouches[0].clientX - feedSwipeX;
+    const dy = ev.changedTouches[0].clientY - feedSwipeY;
+    if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (dx < 0 && state.feedIdx < state.feedItems.length - 1) {
+        state.feedIdx++;
+        void renderCurrentFeedArticle();
+      } else if (dx > 0 && state.feedIdx > 0) {
+        state.feedIdx--;
+        void renderCurrentFeedArticle();
+      }
+    }
+  }, { passive: true });
+
+  // ── 移动端切回前台 / 网络恢复时自动续传与对账 ──
+  let lastResumeCheckAt = 0;
+  function handleAppResume() {
+    const now = Date.now();
+    if (now - lastResumeCheckAt < 600) return;
+    lastResumeCheckAt = now;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      state.streamDirty = true;
+      state.wsReconnectDelay = 500;
+      connectWs(true);
+    } else if (state.mode === "chat" && state.currentSession) {
+      if (state.streaming) {
+        state.streamDirty = true;
+        resumeCurrentStream(false);
+      }
+      void reconcileCurrentSession({ checkStatusFirst: true, fetchHistoryIfIdle: true });
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) handleAppResume();
+  });
+  window.addEventListener("online", handleAppResume);
+  window.addEventListener("pageshow", (ev) => {
+    if (ev.persisted) handleAppResume();
+  });
+
+  // ── 启动 ──
+  void loadBootstrap().then(() => {
+    connectWs();
+    void loadSessions();
+    void loadModels();
+    void loadFeedSlate(true);
+  });
+})();
+
