@@ -38,6 +38,7 @@
     welcomeEmpty: $("welcome-empty"),
     btnOpenFeedWelcome: $("btn-open-feed-welcome"),
     btnOpenHistoryWelcome: $("btn-open-history-welcome"),
+    btnScrollBottom: $("btn-scroll-bottom"),
     approvalBar: $("approval-bar"),
     approvalTitle: $("approval-title"),
     approvalDetail: $("approval-detail"),
@@ -350,15 +351,24 @@
     return (el.scrollHeight - el.scrollTop - el.clientHeight) <= 84;
   }
 
+  function syncScrollBottomBtn() {
+    if (!els.btnScrollBottom) return;
+    const el = els.chatScroll;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    els.btnScrollBottom.hidden = !(state.messages.length > 0 && distFromBottom > 240);
+  }
+
   function scrollToBottom(force = false) {
     if (force || state.autoFollowBottom) {
       els.chatScroll.scrollTop = els.chatScroll.scrollHeight;
       if (force) state.autoFollowBottom = true;
     }
+    syncScrollBottomBtn();
   }
 
   els.chatScroll.addEventListener("scroll", () => {
     state.autoFollowBottom = isNearBottom();
+    syncScrollBottomBtn();
   }, { passive: true });
 
   // ── 渲染聊天区（支持流式增量局部更新，保留折叠状态、彻底消灭“空回复”） ──
@@ -2411,6 +2421,7 @@
     if (state.mode === "channel" && state.currentChannel) {
       if (!text) return;
       els.inputMsg.value = "";
+      clearDraft();
       autoResizeInput();
       const optimisticId = `ch_local_${uuid()}`;
       const optimistic = { id: optimisticId, sourceEntryId: null, role: "user", sender: "", text };
@@ -2441,6 +2452,7 @@
 
     if (overrideText == null) {
       els.inputMsg.value = "";
+      clearDraft();
       autoResizeInput();
     }
     state.pendingImages = [];
@@ -2820,11 +2832,38 @@
     void sendMessage(finalPrompt, item ? { itemId: item.itemId, revision: item.revision } : null);
   }
 
-  // ── 输入框自适应高度 ──
+  // ── 输入框自适应高度 + 本地草稿自动防丢（防手机切后台被回收丢字） ──
+  const DRAFT_STORAGE_KEY = "hana_lite_draft";
+  let draftSaveTimer = null;
+
+  function scheduleSaveDraft() {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => {
+      try {
+        const val = els.inputMsg.value || "";
+        if (val.trim()) localStorage.setItem(DRAFT_STORAGE_KEY, val);
+        else localStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch { /* ignore */ }
+    }, 220);
+  }
+
+  function clearDraft() {
+    clearTimeout(draftSaveTimer);
+    try { localStorage.removeItem(DRAFT_STORAGE_KEY); } catch { /* ignore */ }
+  }
+
   function autoResizeInput() {
     els.inputMsg.style.height = "auto";
     els.inputMsg.style.height = Math.min(120, Math.max(36, els.inputMsg.scrollHeight)) + "px";
   }
+
+  try {
+    const savedDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (savedDraft) {
+      els.inputMsg.value = savedDraft;
+      autoResizeInput();
+    }
+  } catch { /* ignore */ }
 
   // ── 事件绑定 ──
   els.btnDrawer.addEventListener("click", () => {
@@ -3013,7 +3052,21 @@
     renderPendingImages();
   });
 
-  els.inputMsg.addEventListener("input", autoResizeInput);
+  els.inputMsg.addEventListener("input", () => {
+    autoResizeInput();
+    scheduleSaveDraft();
+  });
+  if (els.btnScrollBottom) {
+    els.btnScrollBottom.addEventListener("click", () => {
+      state.autoFollowBottom = true;
+      if (typeof els.chatScroll.scrollTo === "function") {
+        els.chatScroll.scrollTo({ top: els.chatScroll.scrollHeight, behavior: "smooth" });
+      } else {
+        els.chatScroll.scrollTop = els.chatScroll.scrollHeight;
+      }
+      els.btnScrollBottom.hidden = true;
+    });
+  }
   els.inputMsg.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && window.innerWidth > 768) {
       ev.preventDefault();

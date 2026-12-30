@@ -944,6 +944,31 @@ html, body {
   font-size: 13px;
   color: var(--text-muted);
 }
+
+/* 长对话上滑时的极简回底细线圆钮 */
+.scroll-bottom-btn {
+  position: absolute;
+  right: 14px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 104px);
+  z-index: 18;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 10px var(--shadow);
+}
+.scroll-bottom-btn:active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .typing-cursor {
   display: inline-block;
   width: 7px;
