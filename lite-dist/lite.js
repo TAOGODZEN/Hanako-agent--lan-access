@@ -20,6 +20,8 @@
     btnNewTop: $("btn-new-top"),
     selectAgent: $("select-agent"),
     selectCwd: $("select-cwd"),
+    selectFontFamily: $("select-font-family"),
+    selectFontSize: $("select-font-size"),
     btnNewChat: $("btn-new-chat"),
     btnNotifyToggle: $("btn-notify-toggle"),
     dtabSessions: $("dtab-sessions"),
@@ -71,6 +73,12 @@
     btnFeedHide: $("btn-feed-hide"),
     btnFeedNext: $("btn-feed-next"),
     btnFeedChat: $("btn-feed-chat"),
+    imgLightbox: $("img-lightbox"),
+    imgLightboxMeta: $("img-lightbox-meta"),
+    imgLightboxDownload: $("img-lightbox-download"),
+    btnLightboxClose: $("btn-lightbox-close"),
+    imgLightboxStage: $("img-lightbox-stage"),
+    imgLightboxImg: $("img-lightbox-img"),
     toast: $("lite-toast"),
   };
 
@@ -112,6 +120,7 @@
     notifyEnabled: true,
     pendingImages: [], // [{ id, data, mimeType, previewUrl, sizeKb }]
     pendingFiles: [], // [{ id, name, mimeType, dataBase64, sizeKb, ext }]
+    loadedMediaUrls: new Set(), // 记住用户本次已点击加载的图像，避免重绘时重新折叠
     pendingApproval: null, // { id, kind, title, detail, raw }
     feedItems: [],
     feedIdx: 0,
@@ -238,6 +247,14 @@
     const inline = (line) => {
       let s = escHtml(line);
       s = s.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
+      // Markdown 图像同样遵守“点击才拉图”的极简克制原则
+      s = s.replace(/!\[([^\]]*)\]\(((?:https?:\/\/|\/api\/)[^\s)]+)\)/g, (_, alt, u) => {
+        const label = alt ? alt : "附带图像";
+        return `<span class="media-card" style="display:block;margin:6px 0">` +
+          `<button type="button" class="media-card-row" data-md-img-url="${u}" data-md-img-label="${label}">` +
+          `<span class="media-card-left"><span class="media-card-title">${label}</span><span class="media-card-sub">点击加载图像</span></span>` +
+          `<span class="media-card-action">查看</span></button></span>`;
+      });
       s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
       s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
       s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
@@ -422,6 +439,12 @@
     md.hidden = true;
     bubble.appendChild(md);
 
+    // 极简按需拉图容器（统一点击才拉图，零 Emoji、零花哨图标）
+    const mediaStack = document.createElement("div");
+    mediaStack.className = "media-stack";
+    mediaStack.hidden = true;
+    bubble.appendChild(mediaStack);
+
     // 整条回复一键复制栏（仅回复完成且有正文时显示）
     const foot = document.createElement("div");
     foot.className = "msg-foot-actions";
@@ -444,12 +467,183 @@
       toolsSum,
       toolsBody,
       md,
+      mediaStack,
       foot,
       copyBtn,
       codeKeys: [],
+      mediaSig: "",
     };
     patchAssistantBubbleDom(dom, m);
     return dom;
+  }
+
+  function formatByteSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "";
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
+  function openLightbox(url, metaText, downloadName) {
+    if (!url || !els.imgLightbox) return;
+    els.imgLightboxImg.src = url;
+    els.imgLightboxMeta.textContent = metaText || "生成图像";
+    els.imgLightboxDownload.href = url;
+    els.imgLightboxDownload.setAttribute("download", downloadName || "hanako-image.png");
+    els.imgLightbox.hidden = false;
+  }
+
+  function closeLightbox() {
+    if (!els.imgLightbox) return;
+    els.imgLightbox.hidden = true;
+    els.imgLightboxImg.src = "";
+  }
+
+  function buildMediaCardEl(item, onToggle) {
+    const card = document.createElement("div");
+    card.className = "media-card";
+
+    if (item.state === "pending") {
+      const row = document.createElement("div");
+      row.className = "media-card-row";
+      row.setAttribute("disabled", "");
+      const left = document.createElement("div");
+      left.className = "media-card-left";
+      const title = document.createElement("span");
+      title.className = "media-card-title";
+      const dot = document.createElement("span");
+      dot.className = "media-pulse-dot";
+      title.appendChild(dot);
+      title.appendChild(document.createTextNode("正在生成图像"));
+      left.appendChild(title);
+      const right = document.createElement("span");
+      right.className = "media-card-sub";
+      right.textContent = "请稍候";
+      row.appendChild(left);
+      row.appendChild(right);
+      card.appendChild(row);
+      return card;
+    }
+
+    if (item.state === "failed") {
+      const row = document.createElement("div");
+      row.className = "media-card-row";
+      row.setAttribute("disabled", "");
+      const left = document.createElement("div");
+      left.className = "media-card-left";
+      const title = document.createElement("span");
+      title.className = "media-card-title is-failed";
+      title.textContent = "图像生成未完成";
+      left.appendChild(title);
+      if (item.reason) {
+        const sub = document.createElement("span");
+        sub.className = "media-card-sub";
+        sub.textContent = item.reason;
+        left.appendChild(sub);
+      }
+      row.appendChild(left);
+      card.appendChild(row);
+      return card;
+    }
+
+    const metaParts = [item.ext || "IMG", item.sizeText].filter(Boolean);
+    const metaText = metaParts.join(" · ") || "原图";
+    const isLoaded = state.loadedMediaUrls.has(item.url);
+
+    if (!isLoaded) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "media-card-row";
+      const left = document.createElement("div");
+      left.className = "media-card-left";
+      const title = document.createElement("span");
+      title.className = "media-card-title";
+      title.textContent = "生成图像";
+      const sub = document.createElement("span");
+      sub.className = "media-card-sub";
+      sub.textContent = metaText;
+      left.appendChild(title);
+      left.appendChild(sub);
+      const act = document.createElement("span");
+      act.className = "media-card-action";
+      act.textContent = "查看";
+      btn.appendChild(left);
+      btn.appendChild(act);
+      btn.addEventListener("click", () => {
+        act.textContent = "加载中…";
+        btn.disabled = true;
+        state.loadedMediaUrls.add(item.url);
+        onToggle();
+      });
+      card.appendChild(btn);
+      return card;
+    }
+
+    const fig = document.createElement("div");
+    fig.className = "media-figure";
+    const img = document.createElement("img");
+    img.src = item.url;
+    img.alt = item.label || "生成图像";
+    img.decoding = "async";
+    img.addEventListener("click", () => openLightbox(item.url, metaText, item.label || "hanako-image.png"));
+    img.addEventListener("error", () => {
+      state.loadedMediaUrls.delete(item.url);
+      showToast("图像加载失败，请点击重试");
+      onToggle();
+    });
+
+    const bar = document.createElement("div");
+    bar.className = "media-figure-bar";
+    const metaSpan = document.createElement("span");
+    metaSpan.textContent = metaText;
+    const acts = document.createElement("div");
+    acts.className = "media-figure-actions";
+
+    const dl = document.createElement("a");
+    dl.className = "media-text-btn";
+    dl.href = item.url;
+    dl.setAttribute("download", item.label || "hanako-image.png");
+    dl.textContent = "保存原图";
+
+    const foldBtn = document.createElement("button");
+    foldBtn.type = "button";
+    foldBtn.className = "media-text-btn";
+    foldBtn.textContent = "收起";
+    foldBtn.addEventListener("click", () => {
+      state.loadedMediaUrls.delete(item.url);
+      onToggle();
+    });
+
+    acts.appendChild(dl);
+    acts.appendChild(foldBtn);
+    bar.appendChild(metaSpan);
+    bar.appendChild(acts);
+    fig.appendChild(img);
+    fig.appendChild(bar);
+    card.appendChild(fig);
+    return card;
+  }
+
+  function renderMediaStackInto(dom, m) {
+    const media = Array.isArray(m.media) ? m.media : [];
+    if (media.length === 0) {
+      dom.mediaStack.hidden = true;
+      if (dom.mediaSig !== "") {
+        dom.mediaStack.innerHTML = "";
+        dom.mediaSig = "";
+      }
+      return;
+    }
+    const sig = media.map((x) => `${x.id}:${x.state}:${x.url || ""}:${state.loadedMediaUrls.has(x.url) ? 1 : 0}`).join("|");
+    dom.mediaStack.hidden = false;
+    if (dom.mediaSig === sig) return;
+    dom.mediaSig = sig;
+    dom.mediaStack.innerHTML = "";
+    for (const item of media) {
+      dom.mediaStack.appendChild(buildMediaCardEl(item, () => {
+        dom.mediaSig = "";
+        renderMediaStackInto(dom, m);
+      }));
+    }
   }
 
   function patchAssistantBubbleDom(dom, m) {
@@ -507,7 +701,8 @@
         dom.md.appendChild(cur);
       }
     } else if (m.streaming) {
-      if (!hasThinking && tools.length === 0) {
+      const hasMedia = Array.isArray(m.media) && m.media.length > 0;
+      if (!hasThinking && tools.length === 0 && !hasMedia) {
         dom.md.hidden = false;
         dom.md.innerHTML = '<span class="typing-hint">正在回复</span><span class="typing-cursor"></span>';
       } else {
@@ -518,6 +713,9 @@
       dom.md.hidden = true;
       dom.md.innerHTML = "";
     }
+    // 4. 按需拉图生图卡片（统一点击查看，避免重绘时重复下载）
+    renderMediaStackInto(dom, m);
+
     const plainReply = stripInternalTags(m.text || "");
     const showCopy = !m.streaming && Boolean(plainReply);
     dom.foot.hidden = !showCopy;
@@ -591,10 +789,27 @@
     scrollToBottom(forceScroll);
   }
 
-  // 事件委托：代码块一键复制 + 整条回复一键复制
+  // 事件委托：代码块一键复制 + 整条回复一键复制 + Markdown 内嵌图按需加载
   els.chatInner.addEventListener("click", (ev) => {
     const el = ev.target instanceof Element ? ev.target : null;
     if (!el) return;
+    const mdImgBtn = el.closest("[data-md-img-url]");
+    if (mdImgBtn) {
+      const url = mdImgBtn.getAttribute("data-md-img-url");
+      const label = mdImgBtn.getAttribute("data-md-img-label") || "附带图像";
+      const wrapCard = mdImgBtn.closest(".media-card");
+      if (url && wrapCard) {
+        state.loadedMediaUrls.add(url);
+        const item = { id: url, state: "ready", url, label, ext: "IMG", sizeText: "" };
+        const rerenderMdImg = () => {
+          const fresh = buildMediaCardEl(item, rerenderMdImg);
+          wrapCard.replaceWith(fresh);
+        };
+        const figCard = buildMediaCardEl(item, rerenderMdImg);
+        wrapCard.replaceWith(figCard);
+      }
+      return;
+    }
     const msgCopyBtn = el.closest(".msg-copy-btn");
     if (msgCopyBtn && typeof msgCopyBtn._copyText === "string" && msgCopyBtn._copyText) {
       copyToClipboard(msgCopyBtn._copyText).then((ok) => showToast(ok ? "已复制整条回复" : "复制失败"));
@@ -758,6 +973,35 @@
     applyLiteTheme(savedTheme === "dark" || savedTheme === "light" ? savedTheme : null, false);
   } catch {
     applyLiteTheme(null, false);
+  }
+
+  // ── 本地对话字形 / 字号调节（零流量调用系统字体栈，绝不改电脑端设置） ──
+  const FONT_FAMILY_KEY = "hana_lite_font_family";
+  const FONT_SIZE_KEY = "hana_lite_font_size";
+
+  function applyTypography(family, size, persist = false) {
+    const fam = ["sans", "serif", "kai"].includes(family) ? family : "sans";
+    const sz = ["sm", "md", "lg", "xl"].includes(size) ? size : "md";
+    document.documentElement.setAttribute("data-lite-font", fam);
+    document.documentElement.setAttribute("data-lite-size", sz);
+    if (els.selectFontFamily) els.selectFontFamily.value = fam;
+    if (els.selectFontSize) els.selectFontSize.value = sz;
+    if (persist) {
+      try {
+        localStorage.setItem(FONT_FAMILY_KEY, fam);
+        localStorage.setItem(FONT_SIZE_KEY, sz);
+      } catch { /* ignore */ }
+    }
+  }
+
+  try {
+    applyTypography(
+      localStorage.getItem(FONT_FAMILY_KEY) || "sans",
+      localStorage.getItem(FONT_SIZE_KEY) || "md",
+      false
+    );
+  } catch {
+    applyTypography("sans", "md", false);
   }
 
   // ── 移动端软键盘视口钉牢（防止 iOS Safari 聚焦输入框时页面上推导致输入框飞到顶部） ──
@@ -1105,11 +1349,82 @@
     return imgs;
   }
 
-  // 解析并合并同回合连续的 assistant 记录（把“思考+工具”和“最终正文”合入同一气泡，彻底杜绝空回复碎片）
-  function parseHistoryMessages(rawMsgs) {
+  const IMAGE_EXT_SET = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg", "avif", "bmp"]);
+
+  function normalizeMediaBlock(b) {
+    if (!b || typeof b !== "object") return null;
+    if (b.type === "media_generation") {
+      if (b.kind && b.kind !== "image") return null;
+      const failed = b.status === "failed" || b.status === "error";
+      return {
+        id: b.taskId || uuid(),
+        taskId: b.taskId || "",
+        state: failed ? "failed" : "pending",
+        reason: failed ? String(b.reason || b.error || "请稍后重试").slice(0, 80) : "",
+      };
+    }
+    if (b.type === "file") {
+      const ext = String(b.ext || b.resource?.ext || "").replace(/^\./, "").toLowerCase();
+      const isImg = b.kind === "image" || b.resource?.kind === "image" || IMAGE_EXT_SET.has(ext) || /^image\//i.test(String(b.mimeType || b.resource?.mime || ""));
+      if (!isImg) return null;
+      const url = b.resource?.links?.content
+        || (b.resource?.resourceId ? `/api/resources/${encodeURIComponent(b.resource.resourceId)}/content` : "")
+        || (b.fileId ? `/api/resources/${encodeURIComponent(`res_${b.fileId}`)}/content` : "");
+      if (!url) return null;
+      return {
+        id: b.fileId || b.resource?.resourceId || uuid(),
+        replacesTaskId: b.replacesTaskId || "",
+        state: "ready",
+        url,
+        label: b.label || b.resource?.displayName || "生成图像",
+        ext: (ext || "IMG").toUpperCase(),
+        sizeText: formatByteSize(Number(b.size || b.resource?.size || 0)),
+      };
+    }
+    return null;
+  }
+
+  function upsertMediaItem(list, item) {
+    if (!item) return;
+    if (item.replacesTaskId) {
+      const idx = list.findIndex((x) => x.taskId && x.taskId === item.replacesTaskId);
+      if (idx >= 0) {
+        list[idx] = item;
+        return;
+      }
+    }
+    const existingIdx = list.findIndex((x) => (item.id && x.id === item.id) || (item.taskId && x.taskId === item.taskId));
+    if (existingIdx >= 0) {
+      list[existingIdx] = item;
+    } else {
+      list.push(item);
+    }
+  }
+
+  // 解析并合并同回合连续的 assistant 记录（把“思考+工具+生图块”和“最终正文”合入同一气泡，彻底杜绝空回复碎片）
+  function parseHistoryMessages(rawMsgs, rawBlocks = []) {
+    const blocksByMsgIdx = new Map();
+    const trailingBlocks = [];
+    if (Array.isArray(rawBlocks)) {
+      for (const b of rawBlocks) {
+        const item = normalizeMediaBlock(b);
+        if (!item) continue;
+        if (Number.isInteger(b.afterIndex) && b.afterIndex >= 0 && b.afterIndex < rawMsgs.length) {
+          const arr = blocksByMsgIdx.get(b.afterIndex) || [];
+          arr.push(item);
+          blocksByMsgIdx.set(b.afterIndex, arr);
+        } else {
+          trailingBlocks.push(item);
+        }
+      }
+    }
+
     const mapped = [];
-    for (const m of rawMsgs) {
+    for (let idx = 0; idx < rawMsgs.length; idx++) {
+      const m = rawMsgs[idx];
       if (!m || (m.role !== "user" && m.role !== "assistant")) continue;
+      const attachedMedia = blocksByMsgIdx.get(idx) || [];
+
       if (m.role === "user") {
         const displayText = typeof m.displayText === "string" && m.displayText.trim()
           ? m.displayText
@@ -1124,6 +1439,20 @@
           text: displayText,
           images,
         });
+        if (attachedMedia.length > 0) {
+          const mediaList = [];
+          for (const it of attachedMedia) upsertMediaItem(mediaList, it);
+          mapped.push({
+            id: `media_${uuid()}`,
+            role: "assistant",
+            text: "",
+            thinking: "",
+            inThinking: false,
+            tools: [],
+            media: mediaList,
+            streaming: false,
+          });
+        }
         continue;
       }
 
@@ -1131,7 +1460,7 @@
       const thinking = extractThinking(m);
       const tools = extractTools(m);
       const cleanText = stripInternalTags(text);
-      if (!cleanText && !thinking && tools.length === 0) continue;
+      if (!cleanText && !thinking && tools.length === 0 && attachedMedia.length === 0) continue;
 
       const prev = mapped[mapped.length - 1];
       const turnId = m.turnInputEntryId || null;
@@ -1154,12 +1483,18 @@
             }
           }
         }
+        if (attachedMedia.length > 0) {
+          if (!Array.isArray(prev.media)) prev.media = [];
+          for (const it of attachedMedia) upsertMediaItem(prev.media, it);
+        }
         if (cleanText) {
           prev.text = prev.text ? `${prev.text}\n\n${text}` : text;
         }
         if (m.entryId) prev.entryId = m.entryId;
         if (!prev.turnInputEntryId && turnId) prev.turnInputEntryId = turnId;
       } else {
+        const mediaList = [];
+        for (const it of attachedMedia) upsertMediaItem(mediaList, it);
         mapped.push({
           id: m.id || m.entryId || uuid(),
           entryId: m.entryId || null,
@@ -1169,9 +1504,20 @@
           thinking,
           inThinking: false,
           tools,
+          media: mediaList,
           streaming: false,
         });
       }
+    }
+
+    if (trailingBlocks.length > 0) {
+      let lastAsst = [...mapped].reverse().find((x) => x.role === "assistant");
+      if (!lastAsst) {
+        lastAsst = { id: `media_${uuid()}`, role: "assistant", text: "", thinking: "", inThinking: false, tools: [], media: [], streaming: false };
+        mapped.push(lastAsst);
+      }
+      if (!Array.isArray(lastAsst.media)) lastAsst.media = [];
+      for (const it of trailingBlocks) upsertMediaItem(lastAsst.media, it);
     }
     return mapped;
   }
@@ -1179,7 +1525,7 @@
   function messagesFingerprint(list) {
     if (!Array.isArray(list) || list.length === 0) return "0";
     return list.map((m) => (
-      `${m.role}:${(m.text || "").length}:${(m.thinking || "").length}:${(m.tools || []).length}:${m.streaming ? 1 : 0}:${(m.text || "").slice(-24)}`
+      `${m.role}:${(m.text || "").length}:${(m.thinking || "").length}:${(m.tools || []).length}:${(m.media || []).map((x) => `${x.id}:${x.state}`).join(",")}:${m.streaming ? 1 : 0}:${(m.text || "").slice(-24)}`
     )).join("|");
   }
 
@@ -1217,7 +1563,8 @@
       const data = await apiJson(`/api/sessions/messages?path=${encodeURIComponent(sess.path)}`);
       if (!isSameSessionRef(state.currentSession, sess)) return;
       const rawMsgs = Array.isArray(data.messages) ? data.messages : [];
-      state.messages = parseHistoryMessages(rawMsgs);
+      const rawBlocks = Array.isArray(data.blocks) ? data.blocks : [];
+      state.messages = parseHistoryMessages(rawMsgs, rawBlocks);
       renderMessages(true);
       void loadModels(sess.path);
       void loadThinkingLevel(sess.path);
@@ -1379,6 +1726,7 @@
         thinking: "",
         inThinking: false,
         tools: [],
+        media: [],
         streaming: true,
       };
       state.streamMsgId = target.id;
@@ -1503,7 +1851,8 @@
         const msgData = await apiJson(`/api/sessions/messages?path=${encodeURIComponent(targetSession.path)}`);
         if (!isSameSessionRef(state.currentSession, targetSession)) return;
         const rawMsgs = Array.isArray(msgData?.messages) ? msgData.messages : [];
-        const serverMsgs = parseHistoryMessages(rawMsgs);
+        const rawBlocks = Array.isArray(msgData?.blocks) ? msgData.blocks : [];
+        const serverMsgs = parseHistoryMessages(rawMsgs, rawBlocks);
         if (serverMsgs.length > 0 || !state.streaming) {
           const curFp = messagesFingerprint(state.messages);
           const srvFp = messagesFingerprint(serverMsgs);
@@ -1697,6 +2046,15 @@
         if (msg.error) hit.error = msg.error;
       }
       scheduleStreamPatch();
+    } else if (t === "content_block" && msg.block) {
+      if (!acceptStreamEvent(msg)) return;
+      const item = normalizeMediaBlock(msg.block);
+      if (item) {
+        const target = ensureStreamMessage();
+        if (!Array.isArray(target.media)) target.media = [];
+        upsertMediaItem(target.media, item);
+        scheduleStreamPatch();
+      }
     } else if (
       t === "stream_turn_end" ||
       t === "agent_end" ||
@@ -2198,7 +2556,8 @@
           const opt = document.createElement("option");
           opt.value = c;
           const shortName = c.split(/[\\/]/).filter(Boolean).pop() || c;
-          opt.textContent = `${shortName} (${c})`;
+          opt.textContent = shortName;
+          opt.title = c;
           if (c === state.activeCwd) opt.selected = true;
           els.selectCwd.appendChild(opt);
         }
@@ -2376,6 +2735,30 @@
   });
   els.selectCwd.addEventListener("change", () => {
     state.activeCwd = els.selectCwd.value;
+  });
+
+  if (els.selectFontFamily) {
+    els.selectFontFamily.addEventListener("change", () => {
+      applyTypography(els.selectFontFamily.value, els.selectFontSize?.value || "md", true);
+    });
+  }
+  if (els.selectFontSize) {
+    els.selectFontSize.addEventListener("change", () => {
+      applyTypography(els.selectFontFamily?.value || "sans", els.selectFontSize.value, true);
+    });
+  }
+  if (els.btnLightboxClose) {
+    els.btnLightboxClose.addEventListener("click", closeLightbox);
+  }
+  if (els.imgLightboxStage) {
+    els.imgLightboxStage.addEventListener("click", (ev) => {
+      if (ev.target === els.imgLightboxStage) closeLightbox();
+    });
+  }
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && els.imgLightbox && !els.imgLightbox.hidden) {
+      closeLightbox();
+    }
   });
 
   els.selectModel.addEventListener("change", async () => {
