@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="/lite/icon.png">
   <script src="/_lan/server-appearance.js"></script>
   <link rel="stylesheet" href="/_lan/host-theme.css">
-  <link rel="stylesheet" href="/lite/lite.css?v=2.3.2">
+  <link rel="stylesheet" href="/lite/lite.css?v=2.3.3">
   <link rel="stylesheet" href="/_lan/lan-switcher.css">
   <script src="/_lan/lan-switcher.js" defer></script>
 </head>
@@ -103,7 +103,19 @@
 
     <!-- 底部输入区 -->
     <footer class="composer-wrap">
-      <!-- 紧凑工具条：模型 + 思考强度 + 权限模式 -->
+      <!-- 上下文用量详情与快捷压缩浮条（点击用量胶囊展开） -->
+      <div class="ctx-popover" id="ctx-popover" hidden>
+        <div class="ctx-pop-info">
+          <div class="ctx-pop-title" id="ctx-pop-title">上下文使用量</div>
+          <div class="ctx-pop-sub" id="ctx-pop-sub"></div>
+        </div>
+        <div class="ctx-pop-actions">
+          <button type="button" class="btn-soft" id="btn-ctx-compact">压缩上下文</button>
+          <button type="button" class="btn-soft" id="btn-ctx-new">新建对话</button>
+        </div>
+      </div>
+
+      <!-- 紧凑工具条：模型 + 思考强度 + 权限模式 + 上下文用量 -->
       <div class="composer-meta" id="composer-meta">
         <select id="select-model" class="meta-select" title="切换模型" aria-label="切换模型"></select>
         <select id="select-thinking" class="meta-select meta-select-sm" title="思考强度" aria-label="思考强度"></select>
@@ -111,6 +123,13 @@
           <option value="default">询问确认</option>
           <option value="operate">自动执行</option>
         </select>
+        <button type="button" class="ctx-pill" id="btn-ctx-usage" hidden title="查看上下文使用量 / 压缩上下文" aria-label="上下文使用量">
+          <svg class="ctx-ring" width="13" height="13" viewBox="0 0 18 18" aria-hidden="true">
+            <circle class="ctx-ring-bg" cx="9" cy="9" r="7" fill="none" stroke-width="2.2"/>
+            <circle class="ctx-ring-fg" id="ctx-ring-fg" cx="9" cy="9" r="7" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="43.98" stroke-dashoffset="43.98" transform="rotate(-90 9 9)"/>
+          </svg>
+          <span id="ctx-usage-text">0%</span>
+        </button>
       </div>
 
       <!-- 已选压缩图片预览条 -->
@@ -164,6 +183,6 @@
     <div class="lite-toast" id="lite-toast" hidden></div>
   </div>
 
-  <script src="/lite/lite.js?v=2.3.2b"></script>
+  <script src="/lite/lite.js?v=2.3.3"></script>
 </body>
 </html>

@@ -676,6 +676,64 @@ html, body {
 }
 .meta-select-sm { max-width: 108px; }
 
+/* 上下文使用量胶囊与快捷压缩浮条 */
+.ctx-pill {
+  flex: 0 0 auto;
+  margin-left: auto;
+  height: 27px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ctx-pill:active { background: var(--overlay-subtle); }
+.ctx-ring { flex-shrink: 0; }
+.ctx-ring-bg { stroke: color-mix(in srgb, var(--border) 85%, transparent); }
+.ctx-ring-fg { stroke: var(--accent); transition: stroke-dashoffset 0.25s ease, stroke 0.2s ease; }
+
+.ctx-pill.warn {
+  border-color: color-mix(in srgb, #C48224 55%, var(--border));
+  color: #B47218;
+}
+html[data-lite-theme="dark"] .ctx-pill.warn { color: #E2B36B; }
+.ctx-pill.warn .ctx-ring-fg { stroke: #C48224; }
+html[data-lite-theme="dark"] .ctx-pill.warn .ctx-ring-fg { stroke: #E2B36B; }
+
+.ctx-pill.danger {
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--border));
+  color: var(--danger);
+}
+.ctx-pill.danger .ctx-ring-fg { stroke: var(--danger); }
+
+.ctx-pill.compacting .ctx-ring { animation: ctxSpin 1.1s linear infinite; }
+@keyframes ctxSpin { to { transform: rotate(360deg); } }
+
+.ctx-popover {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ctx-pop-info { min-width: 0; flex: 1 1 150px; }
+.ctx-pop-title { font-size: 12.5px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.ctx-pop-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.ctx-pop-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.ctx-pop-actions .btn-soft { height: 28px; padding: 0 9px; font-size: 12px; }
+
 .img-strip {
   display: flex;
   gap: 8px;

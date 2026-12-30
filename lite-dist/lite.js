@@ -40,6 +40,14 @@
     selectModel: $("select-model"),
     selectThinking: $("select-thinking"),
     selectPerm: $("select-perm"),
+    btnCtxUsage: $("btn-ctx-usage"),
+    ctxRingFg: $("ctx-ring-fg"),
+    ctxUsageText: $("ctx-usage-text"),
+    ctxPopover: $("ctx-popover"),
+    ctxPopTitle: $("ctx-pop-title"),
+    ctxPopSub: $("ctx-pop-sub"),
+    btnCtxCompact: $("btn-ctx-compact"),
+    btnCtxNew: $("btn-ctx-new"),
     imgStrip: $("img-strip"),
     composerForm: $("composer-form"),
     fileImage: $("file-image"),
@@ -92,6 +100,8 @@
     reconcileTimer: null,
     reconciling: false,
     autoFollowBottom: true,
+    contextUsage: null, // { tokens, window, percent, windowEstimated }
+    compacting: false,
     pendingImages: [], // [{ id, data, mimeType, previewUrl, sizeKb }]
     pendingApproval: null, // { id, kind, title, detail, raw }
     feedItems: [],
@@ -597,6 +607,9 @@
     state.streaming = !!flag;
     els.btnSend.hidden = state.streaming;
     els.btnStop.hidden = !state.streaming;
+    if (state.contextUsage) {
+      els.btnCtxCompact.disabled = !!(state.compacting || state.streaming);
+    }
     if (state.streaming) {
       if (!state.lastStreamEventAt) state.lastStreamEventAt = Date.now();
       startStreamWatchdog();
@@ -681,6 +694,7 @@
     if (state.mode === "channel" && state.currentChannel) {
       els.topTitle.textContent = `# ${state.currentChannel.name || state.currentChannel.id}`;
       els.composerMeta.hidden = true;
+      els.ctxPopover.hidden = true;
       els.btnPickImg.hidden = true;
       els.inputMsg.placeholder = "在群聊频道中发言…";
     } else {
@@ -688,6 +702,100 @@
       els.composerMeta.hidden = false;
       els.btnPickImg.hidden = false;
       els.inputMsg.placeholder = "输入消息…";
+    }
+    renderContextUsage();
+  }
+
+  // ── 上下文使用量展示与一键压缩（基于 Hanako 原生 WS context_usage / compact，零额外轮询流量） ──
+  function formatTokenCount(n) {
+    if (!Number.isFinite(n) || n < 0) return "0";
+    if (n >= 1000000) return `${(n / 1000000).toFixed(2).replace(/\.?0+$/, "")}M`;
+    if (n >= 1000) return `${(n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, "")}k`;
+    return String(Math.round(n));
+  }
+
+  function renderContextUsage() {
+    const u = state.contextUsage;
+    if (state.mode !== "chat" || !state.currentSession || !u) {
+      els.btnCtxUsage.hidden = true;
+      els.ctxPopover.hidden = true;
+      return;
+    }
+    const rawPct = Number.isFinite(u.percent)
+      ? u.percent
+      : (Number.isFinite(u.tokens) && Number.isFinite(u.window) && u.window > 0 ? (u.tokens / u.window) * 100 : 0);
+    const pct = Math.max(0, Math.min(100, rawPct));
+    const pctStr = pct > 0 && pct < 10 ? pct.toFixed(1) : String(Math.round(pct));
+    const circ = 43.98;
+    const visualRatio = pct > 0 ? Math.max(0.04, pct / 100) : 0;
+    els.ctxRingFg.setAttribute("stroke-dashoffset", (circ * (1 - visualRatio)).toFixed(2));
+
+    els.btnCtxUsage.hidden = false;
+    els.btnCtxUsage.classList.toggle("compacting", !!state.compacting);
+    const isDanger = pct >= 80 || (Number.isFinite(u.tokens) && u.tokens >= 180000 && pct >= 45);
+    const isWarn = !isDanger && (pct >= 55 || (Number.isFinite(u.tokens) && u.tokens >= 100000));
+    els.btnCtxUsage.classList.toggle("danger", isDanger);
+    els.btnCtxUsage.classList.toggle("warn", isWarn);
+
+    if (state.compacting) {
+      els.ctxUsageText.textContent = "压缩中…";
+    } else if (Number.isFinite(u.tokens)) {
+      els.ctxUsageText.textContent = `${pctStr}% · ${formatTokenCount(u.tokens)}`;
+    } else {
+      els.ctxUsageText.textContent = `${pctStr}%`;
+    }
+
+    const tokPart = Number.isFinite(u.tokens)
+      ? (Number.isFinite(u.window) && u.window > 0
+        ? `${formatTokenCount(u.tokens)} / ${formatTokenCount(u.window)} tokens`
+        : `${formatTokenCount(u.tokens)} tokens`)
+      : "未知 Token 数";
+    els.ctxPopTitle.textContent = `上下文 ${pctStr}%（${tokPart}${u.windowEstimated ? " · 估算" : ""}）`;
+    if (state.compacting) {
+      els.ctxPopSub.textContent = "正在压缩早期对话以释放上下文空间…";
+    } else if (isDanger) {
+      els.ctxPopSub.textContent = "上下文已偏满，建议压缩上下文或开新对话，避免幻觉和额外开销";
+    } else if (isWarn) {
+      els.ctxPopSub.textContent = "当前上下文较长，可压缩历史或开新对话以节省 Token";
+    } else {
+      els.ctxPopSub.textContent = "上下文状态健康，长对话时可随时点此压缩";
+    }
+    els.btnCtxCompact.disabled = !!(state.compacting || state.streaming);
+    els.btnCtxCompact.textContent = state.compacting ? "压缩中…" : "压缩上下文";
+  }
+
+  function requestContextUsage() {
+    if (state.mode !== "chat" || !state.currentSession) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      state.ws.send(JSON.stringify({
+        type: "context_usage",
+        sessionPath: state.currentSession.path,
+        ...(state.currentSession.sessionId ? { sessionId: state.currentSession.sessionId } : {}),
+      }));
+    } catch { /* ignore */ }
+  }
+
+  function triggerCompactContext() {
+    if (state.mode !== "chat" || !state.currentSession) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      showToast("实时连接未就绪，请稍后重试");
+      return;
+    }
+    if (state.streaming || state.compacting) return;
+    state.compacting = true;
+    renderContextUsage();
+    try {
+      state.ws.send(JSON.stringify({
+        type: "compact",
+        sessionPath: state.currentSession.path,
+        ...(state.currentSession.sessionId ? { sessionId: state.currentSession.sessionId } : {}),
+      }));
+      showToast("已发起上下文压缩…");
+    } catch (err) {
+      state.compacting = false;
+      renderContextUsage();
+      showToast(`压缩请求失败：${err.message}`);
     }
   }
 
@@ -942,6 +1050,8 @@
       els.selectAgent.value = sess.agentId;
     }
     resetStreamTracking();
+    state.contextUsage = null;
+    state.compacting = false;
     setStreaming(false);
     state.autoFollowBottom = true;
     updateHeader();
@@ -957,6 +1067,7 @@
       renderMessages(true);
       void loadModels(sess.path);
       void loadThinkingLevel(sess.path);
+      requestContextUsage();
 
       // 若该会话在电脑端正处于回复中，立即接入实时续传流
       if (sess.listStatus?.isStreaming) {
@@ -977,6 +1088,8 @@
     state.currentChannel = null;
     state.messages = [];
     resetStreamTracking();
+    state.contextUsage = null;
+    state.compacting = false;
     setStreaming(false);
     state.autoFollowBottom = true;
     state.activeCwd = els.selectCwd.value || state.bootstrap?.homeFolder || "";
@@ -994,6 +1107,8 @@
     state.currentChannel = ch;
     state.currentSession = null;
     resetStreamTracking();
+    state.contextUsage = null;
+    state.compacting = false;
     setStreaming(false);
     state.autoFollowBottom = true;
     updateHeader();
@@ -1072,6 +1187,7 @@
         if (wasDisconnected) {
           void reconcileCurrentSession({ checkStatusFirst: true, fetchHistoryIfIdle: true });
         }
+        requestContextUsage();
       }
     };
 
@@ -1170,6 +1286,9 @@
     // 正常顺畅流完的已有会话不重复拉取全量历史，省掉弱网冗余流量
     if (!hasSessionInList) {
       void loadSessions();
+    }
+    if (state.mode === "chat" && state.currentSession) {
+      setTimeout(() => requestContextUsage(), 350);
     }
     if (needHistoryPull && state.mode === "chat" && state.currentSession) {
       clearTimeout(state.reconcileTimer);
@@ -1310,6 +1429,38 @@
 
     // 4. 以下仅处理当前打开会话的事件
     if (!isForCurrentSession(msg)) return;
+
+    // 上下文使用量实时更新（~90 字节，零额外带宽负担）
+    if (t === "context_usage") {
+      const prev = state.contextUsage || {};
+      const nextWindow = msg.contextWindow != null ? msg.contextWindow : (prev.window ?? null);
+      const nextTokens = msg.tokens != null ? msg.tokens : (prev.tokens ?? null);
+      const nextPct = msg.percent != null ? msg.percent : (prev.percent ?? null);
+      if (nextTokens != null || nextWindow != null || nextPct != null) {
+        state.contextUsage = {
+          tokens: nextTokens,
+          window: nextWindow,
+          percent: nextPct,
+          windowEstimated: msg.contextWindow != null ? msg.contextWindowEstimated === true : !!prev.windowEstimated,
+        };
+        renderContextUsage();
+      }
+      return;
+    }
+
+    if (t === "compaction_lifecycle_start") {
+      state.compacting = true;
+      renderContextUsage();
+      return;
+    }
+
+    if (t === "compaction_lifecycle_end") {
+      state.compacting = false;
+      renderContextUsage();
+      requestContextUsage();
+      showToast("上下文压缩完成");
+      return;
+    }
 
     // 电脑端或其他设备在当前会话发送了用户消息 -> 实时同步上屏
     if (t === "session_user_message" && msg.message) {
@@ -1968,6 +2119,7 @@
       });
       showToast(`已切换模型：${modelId}`);
       void loadThinkingLevel(state.currentSession.path);
+      setTimeout(() => requestContextUsage(), 250);
     } catch (err) {
       showToast(`切换模型失败：${err.message}`);
     }
@@ -2040,6 +2192,27 @@
 
   els.btnApprovalAllow.addEventListener("click", () => resolveApproval(true));
   els.btnApprovalDeny.addEventListener("click", () => resolveApproval(false));
+
+  // 上下文用量浮条交互
+  els.btnCtxUsage.addEventListener("click", () => {
+    els.ctxPopover.hidden = !els.ctxPopover.hidden;
+    if (!els.ctxPopover.hidden) requestContextUsage();
+  });
+  els.btnCtxCompact.addEventListener("click", () => {
+    els.ctxPopover.hidden = true;
+    triggerCompactContext();
+  });
+  els.btnCtxNew.addEventListener("click", () => {
+    els.ctxPopover.hidden = true;
+    startNewChat();
+  });
+  document.addEventListener("click", (ev) => {
+    if (els.ctxPopover.hidden) return;
+    const t = ev.target;
+    if (t instanceof Element && !els.ctxPopover.contains(t) && !els.btnCtxUsage.contains(t)) {
+      els.ctxPopover.hidden = true;
+    }
+  });
 
   // 日报弹窗交互（含左右滑切篇）
   const openFeedModal = () => {
