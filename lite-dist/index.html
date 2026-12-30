@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" href="/lite/icon.png">
   <script src="/_lan/server-appearance.js"></script>
   <link rel="stylesheet" href="/_lan/host-theme.css">
-  <link rel="stylesheet" href="/lite/lite.css?v=2.4.1c">
+  <link rel="stylesheet" href="/lite/lite.css?v=2.4.1d">
   <link rel="stylesheet" href="/_lan/lan-switcher.css">
   <script src="/_lan/lan-switcher.js" defer></script>
 </head>
@@ -193,11 +193,18 @@
             <span class="feed-counter" id="feed-counter"></span>
           </div>
           <div class="feed-head-right">
-            <button type="button" class="icon-btn" id="btn-feed-refresh" title="刷新">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            <button type="button" class="icon-btn feed-act-btn" id="btn-feed-fav" hidden title="收藏" aria-label="收藏" aria-pressed="false">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4 12 2.5"/></svg>
             </button>
-            <button type="button" class="icon-btn" id="btn-feed-close" aria-label="关闭">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <button type="button" class="icon-btn feed-act-btn" id="btn-feed-hide" hidden title="隐藏" aria-label="隐藏">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="5.64" y1="5.64" x2="18.36" y2="18.36"/></svg>
+            </button>
+            <span class="feed-head-sep" id="feed-head-sep" hidden aria-hidden="true"></span>
+            <button type="button" class="icon-btn" id="btn-feed-refresh" title="刷新" aria-label="刷新">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="btn-feed-close" title="关闭" aria-label="关闭">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
             </button>
           </div>
         </header>
@@ -209,8 +216,6 @@
         <footer class="feed-foot" id="feed-foot" hidden>
           <div class="feed-nav-row">
             <button type="button" class="btn-soft" id="btn-feed-prev">← 上一篇</button>
-            <button type="button" class="btn-soft" id="btn-feed-fav">☆ 收藏</button>
-            <button type="button" class="btn-soft" id="btn-feed-hide">隐藏</button>
             <button type="button" class="btn-soft" id="btn-feed-next">下一篇 →</button>
           </div>
           <button type="button" class="btn-primary-full" id="btn-feed-chat">就此开聊</button>
@@ -249,6 +254,6 @@
     <div class="lite-toast" id="lite-toast" hidden></div>
   </div>
 
-  <script src="/lite/lite.js?v=2.4.1c"></script>
+  <script src="/lite/lite.js?v=2.4.1d"></script>
 </body>
 </html>

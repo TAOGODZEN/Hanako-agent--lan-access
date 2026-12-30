@@ -65,6 +65,7 @@
     btnStop: $("btn-stop"),
     feedSheet: $("feed-sheet"),
     feedCounter: $("feed-counter"),
+    feedHeadSep: $("feed-head-sep"),
     btnFeedRefresh: $("btn-feed-refresh"),
     btnFeedClose: $("btn-feed-close"),
     feedBody: $("feed-body"),
@@ -137,6 +138,7 @@
     feedIdx: 0,
     feedCache: new Map(),
     feedLoaded: false,
+    feedArmedAction: null, // "fav" | "hide" | null
   };
 
   let toastTimer = null;
@@ -3278,6 +3280,53 @@
   }
 
   // ── 纯文字版自带「日报」（零大图、仅 ~1.5KB JSON/篇） ──
+  let feedArmTimer = null;
+
+  function disarmFeedActions() {
+    clearTimeout(feedArmTimer);
+    feedArmTimer = null;
+    state.feedArmedAction = null;
+    els.btnFeedFav.classList.remove("is-armed");
+    els.btnFeedHide.classList.remove("is-armed");
+    const cur = state.feedItems[state.feedIdx];
+    els.btnFeedFav.title = cur?.favorite ? "取消收藏" : "收藏";
+    els.btnFeedFav.setAttribute("aria-label", els.btnFeedFav.title);
+    els.btnFeedHide.title = "隐藏";
+    els.btnFeedHide.setAttribute("aria-label", "隐藏");
+  }
+
+  function armFeedAction(kind) {
+    disarmFeedActions();
+    state.feedArmedAction = kind;
+    const cur = state.feedItems[state.feedIdx];
+    if (kind === "fav") {
+      els.btnFeedFav.classList.add("is-armed");
+      const label = cur?.favorite ? "再点一次取消收藏" : "再点一次确认收藏";
+      els.btnFeedFav.title = label;
+      els.btnFeedFav.setAttribute("aria-label", label);
+      showToast(label);
+    } else if (kind === "hide") {
+      els.btnFeedHide.classList.add("is-armed");
+      els.btnFeedHide.title = "再点一次确认隐藏";
+      els.btnFeedHide.setAttribute("aria-label", "再点一次确认隐藏");
+      showToast("再点一次确认隐藏");
+    }
+    feedArmTimer = setTimeout(() => { disarmFeedActions(); }, 3500);
+  }
+
+  function syncFeedHeaderActions(hasItem, item = null) {
+    els.btnFeedFav.hidden = !hasItem;
+    els.btnFeedHide.hidden = !hasItem;
+    if (els.feedHeadSep) els.feedHeadSep.hidden = !hasItem;
+    const isFav = !!(hasItem && item?.favorite);
+    els.btnFeedFav.classList.toggle("is-fav", isFav);
+    els.btnFeedFav.setAttribute("aria-pressed", String(isFav));
+    if (state.feedArmedAction !== "fav") {
+      els.btnFeedFav.title = isFav ? "取消收藏" : "收藏";
+      els.btnFeedFav.setAttribute("aria-label", els.btnFeedFav.title);
+    }
+  }
+
   async function loadFeedSlate(silent = false) {
     try {
       const data = await apiJson("/api/feed/slate?clientKind=mobile");
@@ -3291,6 +3340,8 @@
       }
     } catch (err) {
       if (!silent) {
+        disarmFeedActions();
+        syncFeedHeaderActions(false);
         els.feedBody.innerHTML = `<div class="feed-loading">日报加载失败：${escHtml(err.message)}</div>`;
         els.feedFoot.hidden = true;
       }
@@ -3298,10 +3349,12 @@
   }
 
   async function renderCurrentFeedArticle() {
+    disarmFeedActions();
     if (!state.feedItems.length) {
       els.feedCounter.textContent = "";
       els.feedBody.innerHTML = '<div class="feed-loading">今日暂无新的自带日报内容</div>';
       els.feedFoot.hidden = true;
+      syncFeedHeaderActions(false);
       return;
     }
     const item = state.feedItems[state.feedIdx];
@@ -3309,8 +3362,7 @@
     els.feedFoot.hidden = false;
     els.btnFeedPrev.disabled = state.feedIdx <= 0;
     els.btnFeedNext.disabled = state.feedIdx >= state.feedItems.length - 1;
-    els.btnFeedFav.textContent = item.favorite ? "★ 已收藏" : "☆ 收藏";
-    els.btnFeedFav.classList.toggle("active", !!item.favorite);
+    syncFeedHeaderActions(true, item);
 
     let article = state.feedCache.get(item.itemId);
     if (!article) {
@@ -3675,11 +3727,21 @@
   };
   els.btnFeed.addEventListener("click", openFeedModal);
   els.btnOpenFeedWelcome.addEventListener("click", openFeedModal);
-  els.btnFeedClose.addEventListener("click", () => { els.feedSheet.hidden = true; });
+  els.btnFeedClose.addEventListener("click", () => { disarmFeedActions(); els.feedSheet.hidden = true; });
   els.feedSheet.addEventListener("click", (ev) => {
-    if (ev.target === els.feedSheet) els.feedSheet.hidden = true;
+    if (ev.target === els.feedSheet) {
+      disarmFeedActions();
+      els.feedSheet.hidden = true;
+      return;
+    }
+    if (state.feedArmedAction && ev.target instanceof Element
+      && !els.btnFeedFav.contains(ev.target)
+      && !els.btnFeedHide.contains(ev.target)) {
+      disarmFeedActions();
+    }
   });
   els.btnFeedRefresh.addEventListener("click", () => {
+    disarmFeedActions();
     state.feedCache.clear();
     void loadFeedSlate(false);
   });
@@ -3689,9 +3751,15 @@
   els.btnFeedNext.addEventListener("click", () => {
     if (state.feedIdx < state.feedItems.length - 1) { state.feedIdx++; void renderCurrentFeedArticle(); }
   });
-  els.btnFeedFav.addEventListener("click", async () => {
+  els.btnFeedFav.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
     const item = state.feedItems[state.feedIdx];
     if (!item) return;
+    if (state.feedArmedAction !== "fav") {
+      armFeedAction("fav");
+      return;
+    }
+    disarmFeedActions();
     const next = !item.favorite;
     try {
       await apiJson(`/api/feed/items/${encodeURIComponent(item.itemId)}/favorite`, {
@@ -3700,16 +3768,21 @@
         body: JSON.stringify({ clientKind: "mobile" }),
       });
       item.favorite = next;
-      els.btnFeedFav.textContent = next ? "★ 已收藏" : "☆ 收藏";
-      els.btnFeedFav.classList.toggle("active", next);
+      syncFeedHeaderActions(true, item);
       showToast(next ? "已收藏该日报" : "已取消收藏");
     } catch (err) {
       showToast(`操作失败：${err.message}`);
     }
   });
-  els.btnFeedHide.addEventListener("click", async () => {
+  els.btnFeedHide.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
     const item = state.feedItems[state.feedIdx];
     if (!item) return;
+    if (state.feedArmedAction !== "hide") {
+      armFeedAction("hide");
+      return;
+    }
+    disarmFeedActions();
     try {
       await apiJson(`/api/feed/items/${encodeURIComponent(item.itemId)}/hide`, {
         method: "POST",
