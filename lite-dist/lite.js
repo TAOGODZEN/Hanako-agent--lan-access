@@ -123,8 +123,11 @@
     compacting: false,
     sessionQuery: "",
     menuSessionPath: null,
-    menuConfirmKind: null, // "archive" | "delete" | null
+    menuChannelId: null,
+    menuConfirmKind: null, // "archive" | "delete" | "delete_channel" | null
     renamingSessionPath: null,
+    renamingChannelId: null,
+    channelAliases: {},
     notifyEnabled: true,
     pendingImages: [], // [{ id, data, mimeType, previewUrl, sizeKb }]
     pendingFiles: [], // [{ id, name, mimeType, dataBase64, sizeKb, ext }]
@@ -1123,7 +1126,7 @@
 
   function updateHeader() {
     if (state.mode === "channel" && state.currentChannel) {
-      els.topTitle.textContent = `# ${state.currentChannel.name || state.currentChannel.id}`;
+      els.topTitle.textContent = getChannelDisplayName(state.currentChannel);
       els.composerMeta.hidden = true;
       els.ctxPopover.hidden = true;
       els.btnPickImg.hidden = true;
@@ -1230,16 +1233,37 @@
     }
   }
 
-  // ── 抽屉与会话管理（三点二级菜单：置顶 / 重命名 / 摘要 / 复制 Session ID / 归档 / 删除） ──
+  const CHANNEL_ALIAS_KEY = "hana_lite_channel_aliases";
+  try {
+    const rawAlias = localStorage.getItem(CHANNEL_ALIAS_KEY);
+    if (rawAlias) state.channelAliases = JSON.parse(rawAlias) || {};
+  } catch { state.channelAliases = {}; }
+
+  function getChannelDisplayName(ch) {
+    if (!ch) return "群聊";
+    return (ch.id && state.channelAliases[ch.id]) || ch.name || ch.id || "群聊";
+  }
+
+  function saveChannelAlias(channelId, nextName) {
+    if (!channelId) return;
+    if (nextName) state.channelAliases[channelId] = nextName;
+    else delete state.channelAliases[channelId];
+    try { localStorage.setItem(CHANNEL_ALIAS_KEY, JSON.stringify(state.channelAliases)); } catch { /* ignore */ }
+  }
+
+  // ── 抽屉与会话/群聊管理（三点二级菜单） ──
   function closeSessionMenu() {
     state.menuSessionPath = null;
+    state.menuChannelId = null;
     state.menuConfirmKind = null;
     if (els.sessionMenu) {
       els.sessionMenu.hidden = true;
       els.sessionMenu.innerHTML = "";
     }
-    const expanded = els.sessionList?.querySelector?.('[aria-expanded="true"]');
-    if (expanded) expanded.setAttribute("aria-expanded", "false");
+    for (const container of [els.sessionList, els.channelList]) {
+      const expanded = container?.querySelector?.('[aria-expanded="true"]');
+      if (expanded) expanded.setAttribute("aria-expanded", "false");
+    }
   }
 
   function closeSummarySheet() {
@@ -1250,6 +1274,7 @@
     if (!open) {
       closeSessionMenu();
       state.renamingSessionPath = null;
+      state.renamingChannelId = null;
     }
     els.drawer.classList.toggle("open", open);
     els.drawer.setAttribute("aria-hidden", String(!open));
@@ -1464,7 +1489,10 @@
         pinTag.textContent = "置顶";
         title.appendChild(pinTag);
       }
-      title.appendChild(document.createTextNode(s.title || s.firstMessage || "未命名对话"));
+      const titleText = document.createElement("span");
+      titleText.className = "list-item-title-text";
+      titleText.textContent = s.title || s.firstMessage || "未命名对话";
+      title.appendChild(titleText);
       const meta = document.createElement("div");
       meta.className = "list-item-meta";
       meta.textContent = `${s.agentName || agentDisplayName(s.agentId)} · ${formatShortTime(s.modified)}`;
@@ -1615,6 +1643,135 @@
     }
   }
 
+  function openChannelMenu(ch, anchorBtn) {
+    if (!els.sessionMenu || !ch) return;
+    const same = state.menuChannelId === ch.id && !els.sessionMenu.hidden;
+    closeSessionMenu();
+    if (same) return;
+
+    state.menuChannelId = ch.id;
+    state.menuConfirmKind = null;
+    anchorBtn.setAttribute("aria-expanded", "true");
+    renderChannelMenuContent(ch);
+
+    els.sessionMenu.hidden = false;
+    const rect = anchorBtn.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : { right: 260, bottom: 180, top: 150 };
+    const vw = window.innerWidth || 390;
+    const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 680;
+    const menuW = 156;
+    const menuH = 156;
+    const left = Math.max(8, Math.min(vw - menuW - 8, rect.right - menuW));
+    const top = (rect.bottom + menuH > vh - 12) ? Math.max(12, rect.top - menuH) : rect.bottom + 4;
+    els.sessionMenu.style.left = `${Math.round(left)}px`;
+    els.sessionMenu.style.top = `${Math.round(top)}px`;
+  }
+
+  function renderChannelMenuContent(ch) {
+    const menu = els.sessionMenu;
+    menu.innerHTML = "";
+    const addItem = (label, onClick, opts = {}) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `session-menu-item${opts.danger ? " danger" : ""}`;
+      btn.setAttribute("role", "menuitem");
+      btn.textContent = label;
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        onClick();
+      });
+      menu.appendChild(btn);
+    };
+
+    addItem("重命名", () => {
+      closeSessionMenu();
+      state.renamingChannelId = ch.id;
+      renderChannelList();
+    });
+    addItem("复制群聊 ID", () => {
+      closeSessionMenu();
+      copyToClipboard(String(ch.id || "")).then((ok) => showToast(ok ? "已复制群聊 ID" : "复制失败"));
+    });
+
+    const div = document.createElement("div");
+    div.className = "session-menu-divider";
+    menu.appendChild(div);
+
+    if (state.menuConfirmKind === "delete_channel") {
+      const row = document.createElement("div");
+      row.className = "session-menu-confirm";
+      const goBtn = document.createElement("button");
+      goBtn.type = "button";
+      goBtn.className = "confirm-go";
+      goBtn.textContent = "确认删除";
+      goBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeSessionMenu();
+        void deleteChannel(ch);
+      });
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "confirm-cancel";
+      cancelBtn.textContent = "取消";
+      cancelBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.menuConfirmKind = null;
+        renderChannelMenuContent(ch);
+      });
+      row.appendChild(goBtn);
+      row.appendChild(cancelBtn);
+      menu.appendChild(row);
+    } else {
+      addItem("删除群聊", () => {
+        state.menuConfirmKind = "delete_channel";
+        renderChannelMenuContent(ch);
+      }, { danger: true });
+    }
+  }
+
+  async function renameChannel(ch, nextName) {
+    if (!ch?.id || !nextName) return;
+    // 优先尝试官方接口（兼容未来版本），若当前宿主暂未提供服务端改名则持久化为本地群聊备注名
+    let syncedServer = false;
+    try {
+      const res = await fetch(`/api/channels/${encodeURIComponent(ch.id)}`, {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: nextName }),
+      });
+      if (res.ok) {
+        syncedServer = true;
+        ch.name = nextName;
+        saveChannelAlias(ch.id, "");
+      }
+    } catch { /* ignore */ }
+    if (!syncedServer) {
+      saveChannelAlias(ch.id, nextName);
+    }
+    if (state.mode === "channel" && state.currentChannel?.id === ch.id) {
+      updateHeader();
+    }
+    renderChannelList();
+    showToast(syncedServer ? "已重命名群聊" : "已重命名群聊（本地显示）");
+  }
+
+  async function deleteChannel(ch) {
+    if (!ch?.id) return;
+    try {
+      await apiJson(`/api/channels/${encodeURIComponent(ch.id)}`, { method: "DELETE" });
+      saveChannelAlias(ch.id, "");
+      state.channels = state.channels.filter((x) => x.id !== ch.id);
+      if (state.mode === "channel" && state.currentChannel?.id === ch.id) {
+        startNewChat();
+      } else {
+        renderChannelList();
+      }
+      showToast("已删除该群聊");
+    } catch (err) {
+      showToast(`删除群聊失败：${err.message}`);
+    }
+  }
+
   function renderChannelList() {
     els.channelList.innerHTML = "";
     els.chCount.textContent = state.channels.length ? `(${state.channels.length})` : "";
@@ -1624,22 +1781,102 @@
     }
     const curId = state.mode === "channel" ? state.currentChannel?.id : null;
     for (const ch of state.channels) {
+      const row = document.createElement("div");
+      row.className = `list-row${ch.id === curId ? " active" : ""}`;
+
+      if (state.renamingChannelId === ch.id) {
+        const box = document.createElement("div");
+        box.className = "list-rename-row";
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "list-rename-input";
+        inp.maxLength = 40;
+        inp.value = getChannelDisplayName(ch);
+        inp.placeholder = "输入群聊名称";
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "list-rename-btn primary";
+        saveBtn.textContent = "保存";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "list-rename-btn";
+        cancelBtn.textContent = "取消";
+        const submitRename = () => {
+          const next = inp.value.trim();
+          state.renamingChannelId = null;
+          if (!next || next === getChannelDisplayName(ch)) {
+            renderChannelList();
+            return;
+          }
+          void renameChannel(ch, next);
+        };
+        saveBtn.addEventListener("click", submitRename);
+        cancelBtn.addEventListener("click", () => {
+          state.renamingChannelId = null;
+          renderChannelList();
+        });
+        inp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); submitRename(); }
+          else if (ev.key === "Escape") { state.renamingChannelId = null; renderChannelList(); }
+        });
+        box.appendChild(inp);
+        box.appendChild(saveBtn);
+        box.appendChild(cancelBtn);
+        row.appendChild(box);
+        els.channelList.appendChild(row);
+        setTimeout(() => { inp.focus(); inp.select(); }, 20);
+        continue;
+      }
+
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `list-item${ch.id === curId ? " active" : ""}`;
+      btn.className = "list-item";
+
       const title = document.createElement("div");
       title.className = "list-item-title";
-      title.textContent = `# ${ch.name || ch.id}`;
+      const titleText = document.createElement("span");
+      titleText.className = "list-item-title-text";
+      titleText.textContent = getChannelDisplayName(ch);
+      title.appendChild(titleText);
+      if (Number.isFinite(ch.newMessageCount) && ch.newMessageCount > 0) {
+        const badge = document.createElement("span");
+        badge.className = "list-unread-badge";
+        badge.textContent = ch.newMessageCount > 99 ? "99+" : String(ch.newMessageCount);
+        title.appendChild(badge);
+      }
+
+      const memberNames = Array.isArray(ch.members) && ch.members.length > 0
+        ? ch.members.map((id) => agentDisplayName(id)).join("、")
+        : "暂无成员";
+      const timePart = ch.lastTimestamp ? ` · ${formatShortTime(ch.lastTimestamp)}` : "";
       const meta = document.createElement("div");
       meta.className = "list-item-meta";
-      meta.textContent = ch.lastMessage ? `${ch.lastSender || ""}: ${ch.lastMessage}` : `${(ch.members || []).length} 位成员`;
+      meta.textContent = `${memberNames}${timePart}`;
+
       btn.appendChild(title);
       btn.appendChild(meta);
       btn.addEventListener("click", () => {
+        closeSessionMenu();
         setDrawerOpen(false);
         void openChannel(ch);
       });
-      els.channelList.appendChild(btn);
+
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "list-more-btn";
+      moreBtn.setAttribute("aria-haspopup", "menu");
+      moreBtn.setAttribute("aria-expanded", String(state.menuChannelId === ch.id));
+      moreBtn.setAttribute("aria-label", "更多操作");
+      moreBtn.title = "更多操作";
+      moreBtn.textContent = "···";
+      moreBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openChannelMenu(ch, moreBtn);
+      });
+
+      row.appendChild(btn);
+      row.appendChild(moreBtn);
+      els.channelList.appendChild(row);
     }
   }
 
@@ -3202,6 +3439,11 @@
       if (els.sessionMenu && !els.sessionMenu.hidden) closeSessionMenu();
     }, { passive: true });
   }
+  if (els.channelList) {
+    els.channelList.addEventListener("scroll", () => {
+      if (els.sessionMenu && !els.sessionMenu.hidden) closeSessionMenu();
+    }, { passive: true });
+  }
   if (els.btnSummaryClose) {
     els.btnSummaryClose.addEventListener("click", closeSummarySheet);
   }
@@ -3544,6 +3786,7 @@
   void loadBootstrap().then(() => {
     connectWs();
     void loadSessions();
+    void loadChannels();
     void loadModels();
     void loadFeedSlate(true);
   });
