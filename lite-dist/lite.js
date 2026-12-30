@@ -80,6 +80,11 @@
     btnLightboxClose: $("btn-lightbox-close"),
     imgLightboxStage: $("img-lightbox-stage"),
     imgLightboxImg: $("img-lightbox-img"),
+    sessionMenu: $("session-menu"),
+    summarySheet: $("summary-sheet"),
+    summaryTitle: $("summary-title"),
+    summaryBody: $("summary-body"),
+    btnSummaryClose: $("btn-summary-close"),
     toast: $("lite-toast"),
   };
 
@@ -117,7 +122,9 @@
     contextUsage: null, // { tokens, window, percent, windowEstimated }
     compacting: false,
     sessionQuery: "",
-    confirmArchivePath: null,
+    menuSessionPath: null,
+    menuConfirmKind: null, // "archive" | "delete" | null
+    renamingSessionPath: null,
     notifyEnabled: true,
     pendingImages: [], // [{ id, data, mimeType, previewUrl, sizeKb }]
     pendingFiles: [], // [{ id, name, mimeType, dataBase64, sizeKb, ext }]
@@ -1223,22 +1230,168 @@
     }
   }
 
-  // ── 抽屉与列表渲染 ──
+  // ── 抽屉与会话管理（三点二级菜单：置顶 / 重命名 / 摘要 / 复制 Session ID / 归档 / 删除） ──
+  function closeSessionMenu() {
+    state.menuSessionPath = null;
+    state.menuConfirmKind = null;
+    if (els.sessionMenu) {
+      els.sessionMenu.hidden = true;
+      els.sessionMenu.innerHTML = "";
+    }
+    const expanded = els.sessionList?.querySelector?.('[aria-expanded="true"]');
+    if (expanded) expanded.setAttribute("aria-expanded", "false");
+  }
+
+  function closeSummarySheet() {
+    if (els.summarySheet) els.summarySheet.hidden = true;
+  }
+
   function setDrawerOpen(open) {
+    if (!open) {
+      closeSessionMenu();
+      state.renamingSessionPath = null;
+    }
     els.drawer.classList.toggle("open", open);
     els.drawer.setAttribute("aria-hidden", String(!open));
     els.drawerBackdrop.hidden = !open;
   }
 
+  function sortSessionsForDisplay(list) {
+    return [...list].sort((a, b) => {
+      const aPin = !!a.pinnedAt;
+      const bPin = !!b.pinnedAt;
+      if (aPin !== bPin) return aPin ? -1 : 1;
+      if (aPin && bPin) {
+        const ao = Number.isFinite(a.pinOrder) ? a.pinOrder : Number.MAX_SAFE_INTEGER;
+        const bo = Number.isFinite(b.pinOrder) ? b.pinOrder : Number.MAX_SAFE_INTEGER;
+        if (ao !== bo) return ao - bo;
+      }
+      return 0;
+    });
+  }
+
+  function openSessionMenu(sess, anchorBtn) {
+    if (!els.sessionMenu || !sess) return;
+    const same = state.menuSessionPath === sess.path && !els.sessionMenu.hidden;
+    closeSessionMenu();
+    if (same) return;
+
+    state.menuSessionPath = sess.path;
+    state.menuConfirmKind = null;
+    anchorBtn.setAttribute("aria-expanded", "true");
+    renderSessionMenuContent(sess);
+
+    els.sessionMenu.hidden = false;
+    const rect = anchorBtn.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : { right: 260, bottom: 180, top: 150 };
+    const vw = window.innerWidth || 390;
+    const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 680;
+    const menuW = 160;
+    const menuH = 248;
+    const left = Math.max(8, Math.min(vw - menuW - 8, rect.right - menuW));
+    const top = (rect.bottom + menuH > vh - 12) ? Math.max(12, rect.top - menuH) : rect.bottom + 4;
+    els.sessionMenu.style.left = `${Math.round(left)}px`;
+    els.sessionMenu.style.top = `${Math.round(top)}px`;
+  }
+
+  function renderSessionMenuContent(sess) {
+    const menu = els.sessionMenu;
+    menu.innerHTML = "";
+    const addItem = (label, onClick, opts = {}) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `session-menu-item${opts.danger ? " danger" : ""}`;
+      btn.setAttribute("role", "menuitem");
+      btn.textContent = label;
+      if (opts.disabled) btn.disabled = true;
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        onClick();
+      });
+      menu.appendChild(btn);
+    };
+    const addConfirmRow = (goLabel, onConfirm) => {
+      const row = document.createElement("div");
+      row.className = "session-menu-confirm";
+      const goBtn = document.createElement("button");
+      goBtn.type = "button";
+      goBtn.className = "confirm-go";
+      goBtn.textContent = goLabel;
+      goBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeSessionMenu();
+        onConfirm();
+      });
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "confirm-cancel";
+      cancelBtn.textContent = "取消";
+      cancelBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.menuConfirmKind = null;
+        renderSessionMenuContent(sess);
+      });
+      row.appendChild(goBtn);
+      row.appendChild(cancelBtn);
+      menu.appendChild(row);
+    };
+
+    const isPinned = !!sess.pinnedAt;
+    addItem(isPinned ? "取消置顶" : "置顶", () => {
+      closeSessionMenu();
+      void togglePinSession(sess, !isPinned);
+    });
+    addItem("重命名", () => {
+      closeSessionMenu();
+      state.renamingSessionPath = sess.path;
+      renderSessionList();
+    });
+    addItem("摘要", () => {
+      closeSessionMenu();
+      void openSessionSummary(sess);
+    });
+    addItem("复制 Session ID", () => {
+      closeSessionMenu();
+      const sid = String(sess.sessionId || "").trim();
+      if (!sid) {
+        showToast("当前会话暂无 Session ID");
+        return;
+      }
+      copyToClipboard(sid).then((ok) => showToast(ok ? "已复制 Session ID" : "复制失败"));
+    }, { disabled: !sess.sessionId });
+
+    const div = document.createElement("div");
+    div.className = "session-menu-divider";
+    menu.appendChild(div);
+
+    if (state.menuConfirmKind === "archive") {
+      addConfirmRow("确认归档", () => void archiveSession(sess));
+    } else {
+      addItem("归档", () => {
+        state.menuConfirmKind = "archive";
+        renderSessionMenuContent(sess);
+      }, { danger: true });
+    }
+
+    if (state.menuConfirmKind === "delete") {
+      addConfirmRow("确认删除", () => void deleteSessionPermanently(sess));
+    } else {
+      addItem("删除", () => {
+        state.menuConfirmKind = "delete";
+        renderSessionMenuContent(sess);
+      }, { danger: true });
+    }
+  }
+
   function renderSessionList() {
     els.sessionList.innerHTML = "";
     const q = (state.sessionQuery || "").trim().toLowerCase();
+    const sorted = sortSessionsForDisplay(state.sessions);
     const filtered = q
-      ? state.sessions.filter((s) => {
+      ? sorted.filter((s) => {
           const hay = `${s.title || ""} ${s.firstMessage || ""} ${s.agentName || ""} ${agentDisplayName(s.agentId)}`.toLowerCase();
           return hay.includes(q);
         })
-      : state.sessions;
+      : sorted;
 
     if (!filtered.length) {
       els.sessionList.innerHTML = `<div class="list-empty">${q ? "未找到匹配的历史会话" : "暂无历史会话"}</div>`;
@@ -1249,6 +1402,50 @@
       const row = document.createElement("div");
       const isCur = curPath && normalizePath(s.path) === normalizePath(curPath);
       row.className = `list-row${isCur ? " active" : ""}`;
+
+      if (state.renamingSessionPath === s.path) {
+        const box = document.createElement("div");
+        box.className = "list-rename-row";
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "list-rename-input";
+        inp.maxLength = 60;
+        inp.value = s.title || s.firstMessage || "";
+        inp.placeholder = "输入新标题";
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "list-rename-btn primary";
+        saveBtn.textContent = "保存";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "list-rename-btn";
+        cancelBtn.textContent = "取消";
+        const submitRename = () => {
+          const nextTitle = inp.value.trim();
+          state.renamingSessionPath = null;
+          if (!nextTitle || nextTitle === (s.title || "")) {
+            renderSessionList();
+            return;
+          }
+          void renameSession(s, nextTitle);
+        };
+        saveBtn.addEventListener("click", submitRename);
+        cancelBtn.addEventListener("click", () => {
+          state.renamingSessionPath = null;
+          renderSessionList();
+        });
+        inp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); submitRename(); }
+          else if (ev.key === "Escape") { state.renamingSessionPath = null; renderSessionList(); }
+        });
+        box.appendChild(inp);
+        box.appendChild(saveBtn);
+        box.appendChild(cancelBtn);
+        row.appendChild(box);
+        els.sessionList.appendChild(row);
+        setTimeout(() => { inp.focus(); inp.select(); }, 20);
+        continue;
+      }
 
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1261,6 +1458,12 @@
         dot.title = "正在回复中";
         title.appendChild(dot);
       }
+      if (s.pinnedAt) {
+        const pinTag = document.createElement("span");
+        pinTag.className = "list-pin-tag";
+        pinTag.textContent = "置顶";
+        title.appendChild(pinTag);
+      }
       title.appendChild(document.createTextNode(s.title || s.firstMessage || "未命名对话"));
       const meta = document.createElement("div");
       meta.className = "list-item-meta";
@@ -1268,31 +1471,95 @@
       btn.appendChild(title);
       btn.appendChild(meta);
       btn.addEventListener("click", () => {
-        state.confirmArchivePath = null;
+        closeSessionMenu();
         setDrawerOpen(false);
         void openSession(s);
       });
 
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      const isConfirm = state.confirmArchivePath === s.path;
-      delBtn.className = `list-del-btn${isConfirm ? " confirm" : ""}`;
-      delBtn.textContent = isConfirm ? "归档?" : "×";
-      delBtn.title = isConfirm ? "再次点击确认归档此对话" : "归档移除此对话";
-      delBtn.addEventListener("click", (ev) => {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "list-more-btn";
+      moreBtn.setAttribute("aria-haspopup", "menu");
+      moreBtn.setAttribute("aria-expanded", String(state.menuSessionPath === s.path));
+      moreBtn.setAttribute("aria-label", "更多操作");
+      moreBtn.title = "更多操作";
+      moreBtn.textContent = "···";
+      moreBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        if (state.confirmArchivePath !== s.path) {
-          state.confirmArchivePath = s.path;
-          renderSessionList();
-          return;
-        }
-        state.confirmArchivePath = null;
-        void archiveSession(s);
+        openSessionMenu(s, moreBtn);
       });
 
       row.appendChild(btn);
-      row.appendChild(delBtn);
+      row.appendChild(moreBtn);
       els.sessionList.appendChild(row);
+    }
+  }
+
+  async function togglePinSession(sess, pinned) {
+    if (!sess?.path && !sess?.sessionId) return;
+    try {
+      const data = await apiJson("/api/sessions/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(sess.path ? { path: sess.path } : {}),
+          ...(sess.sessionId ? { sessionId: sess.sessionId } : {}),
+          pinned: !!pinned,
+        }),
+      });
+      sess.pinnedAt = pinned ? (data?.pinnedAt || new Date().toISOString()) : null;
+      if (pinned && Number.isFinite(data?.pinOrder)) sess.pinOrder = data.pinOrder;
+      else if (!pinned) sess.pinOrder = null;
+      renderSessionList();
+      showToast(pinned ? "已置顶该对话" : "已取消置顶");
+    } catch (err) {
+      showToast(`${pinned ? "置顶" : "取消置顶"}失败：${err.message}`);
+    }
+  }
+
+  async function renameSession(sess, title) {
+    if (!sess?.path && !sess?.sessionId) return;
+    try {
+      await apiJson("/api/sessions/rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(sess.path ? { path: sess.path } : {}),
+          ...(sess.sessionId ? { sessionId: sess.sessionId } : {}),
+          title,
+        }),
+      });
+      sess.title = title;
+      if (state.mode === "chat" && state.currentSession && isSameSessionRef(state.currentSession, sess)) {
+        state.currentSession.title = title;
+        updateHeader();
+      }
+      renderSessionList();
+      showToast("已重命名对话");
+    } catch (err) {
+      renderSessionList();
+      showToast(`重命名失败：${err.message}`);
+    }
+  }
+
+  async function openSessionSummary(sess) {
+    if (!els.summarySheet) return;
+    els.summaryTitle.textContent = sess.title || sess.firstMessage || "会话摘要";
+    els.summaryBody.innerHTML = '<div class="summary-empty">正在读取摘要…</div>';
+    els.summarySheet.hidden = false;
+    try {
+      const qs = sess.sessionId
+        ? `sessionId=${encodeURIComponent(sess.sessionId)}`
+        : `path=${encodeURIComponent(sess.path)}`;
+      const data = await apiJson(`/api/sessions/summary?${qs}`);
+      const text = typeof data?.summary === "string" ? data.summary.trim() : "";
+      if (data?.hasSummary && text) {
+        els.summaryBody.textContent = text;
+      } else {
+        els.summaryBody.innerHTML = '<div class="summary-empty">该对话暂时还没有生成摘要</div>';
+      }
+    } catch (err) {
+      els.summaryBody.innerHTML = `<div class="summary-empty">读取摘要失败：${escHtml(err.message)}</div>`;
     }
   }
 
@@ -1316,6 +1583,35 @@
       showToast("已归档该对话");
     } catch (err) {
       showToast(`归档失败：${err.message}`);
+    }
+  }
+
+  async function deleteSessionPermanently(sess) {
+    if (!sess?.path && !sess?.sessionId) return;
+    const payload = {
+      ...(sess.path ? { path: sess.path } : {}),
+      ...(sess.sessionId ? { sessionId: sess.sessionId } : {}),
+    };
+    try {
+      await apiJson("/api/sessions/archive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      await apiJson("/api/sessions/archived/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      state.sessions = state.sessions.filter((x) => !isSameSessionRef(x, sess));
+      if (state.mode === "chat" && state.currentSession && isSameSessionRef(state.currentSession, sess)) {
+        startNewChat();
+      } else {
+        renderSessionList();
+      }
+      showToast("已彻底删除该对话");
+    } catch (err) {
+      showToast(`删除失败：${err.message}`);
     }
   }
 
@@ -2897,10 +3193,30 @@
   if (els.inputSessionSearch) {
     els.inputSessionSearch.addEventListener("input", () => {
       state.sessionQuery = els.inputSessionSearch.value || "";
-      state.confirmArchivePath = null;
+      closeSessionMenu();
       renderSessionList();
     });
   }
+  if (els.sessionList) {
+    els.sessionList.addEventListener("scroll", () => {
+      if (els.sessionMenu && !els.sessionMenu.hidden) closeSessionMenu();
+    }, { passive: true });
+  }
+  if (els.btnSummaryClose) {
+    els.btnSummaryClose.addEventListener("click", closeSummarySheet);
+  }
+  if (els.summarySheet) {
+    els.summarySheet.addEventListener("click", (ev) => {
+      if (ev.target === els.summarySheet) closeSummarySheet();
+    });
+  }
+  document.addEventListener("click", (ev) => {
+    if (!els.sessionMenu || els.sessionMenu.hidden) return;
+    const t = ev.target;
+    if (t instanceof Element && !els.sessionMenu.contains(t) && !t.closest?.(".list-more-btn")) {
+      closeSessionMenu();
+    }
+  });
 
   if (els.btnNotifyToggle) {
     els.btnNotifyToggle.addEventListener("click", () => {
@@ -2960,8 +3276,10 @@
     });
   }
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && els.imgLightbox && !els.imgLightbox.hidden) {
-      closeLightbox();
+    if (ev.key === "Escape") {
+      if (els.imgLightbox && !els.imgLightbox.hidden) closeLightbox();
+      if (els.summarySheet && !els.summarySheet.hidden) closeSummarySheet();
+      if (els.sessionMenu && !els.sessionMenu.hidden) closeSessionMenu();
     }
   });
 
