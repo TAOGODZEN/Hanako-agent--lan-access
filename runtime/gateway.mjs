@@ -1621,15 +1621,54 @@ async function fetchFeedLiteArticle(itemId) {
   }
   try {
     const snap = JSON.parse(m[1]);
+    // 兼容多种自带日报卡片模板（叙事卡 line/body/facts 与清单/速览卡 lead/metrics/items/done）
+    const line = typeof snap.line === "string" && snap.line.trim()
+      ? snap.line.trim()
+      : (typeof snap.lead === "string" ? snap.lead.trim() : "");
+    const body = [];
+    if (Array.isArray(snap.body)) {
+      for (const p of snap.body) {
+        if (typeof p === "string" && p.trim()) body.push(p.trim());
+      }
+    }
+    if (Array.isArray(snap.items)) {
+      for (const it of snap.items) {
+        if (!it || typeof it !== "object") continue;
+        const head = typeof it.title === "string" ? it.title.trim() : "";
+        const detail = typeof it.detail === "string" ? it.detail.trim() : (typeof it.text === "string" ? it.text.trim() : "");
+        const basis = typeof it.basis === "string" && it.basis.trim() ? `（来源：${it.basis.trim()}）` : "";
+        const combined = head && detail ? `${head}：${detail}${basis}` : (detail || head);
+        if (combined) body.push(combined);
+      }
+    }
+    if (typeof snap.done === "string" && snap.done.trim()) {
+      body.push(snap.done.trim());
+    }
+    const facts = [];
+    if (Array.isArray(snap.facts)) {
+      for (const f of snap.facts) {
+        if (f && typeof f.k === "string" && typeof f.v === "string") facts.push({ k: f.k, v: f.v });
+      }
+    }
+    if (Array.isArray(snap.metrics)) {
+      for (const mt of snap.metrics) {
+        if (mt && (mt.value != null || mt.label)) {
+          facts.push({
+            k: String(mt.label || mt.unit || "要点"),
+            v: `${mt.value ?? ""}${mt.unit && mt.label ? mt.unit : (!mt.label && mt.unit ? ` ${mt.unit}` : "")}`.trim(),
+          });
+        }
+      }
+    }
     return {
       status: 200,
       data: {
         cardId: minted.json.cardId || "",
         eyebrow: typeof snap.eyebrow === "string" ? snap.eyebrow : "",
         title: typeof snap.title === "string" ? snap.title : "",
-        line: typeof snap.line === "string" ? snap.line : "",
-        body: Array.isArray(snap.body) ? snap.body.filter((x) => typeof x === "string") : [],
-        facts: Array.isArray(snap.facts) ? snap.facts.filter((x) => x && typeof x.k === "string" && typeof x.v === "string") : [],
+        line,
+        body,
+        facts,
         sourceNote: typeof snap.sourceNote === "string" ? snap.sourceNote : "",
         asks: Array.isArray(snap.asks) ? snap.asks.filter((x) => typeof x === "string") : [],
         imageCaption: snap.image && typeof snap.image.alt === "string" ? snap.image.alt : "",
