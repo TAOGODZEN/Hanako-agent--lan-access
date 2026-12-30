@@ -510,7 +510,12 @@
     lightboxCurrent = { url: "", name: "hanako-image.png" };
   }
 
-  // 原地保存原图（绝不跳离当前页面：HTTPS 移动端优先调用系统分享存相册，桌面/HTTP 走隐藏 iframe 强制 attachment 下载）
+  function isIOSDevice() {
+    const ua = typeof navigator !== "undefined" ? (navigator.userAgent || "") : "";
+    return /iPhone|iPad|iPod/i.test(ua) || (typeof navigator !== "undefined" && navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
+  }
+
+  // 原地保存原图（绝不跳离当前页：iOS HTTPS 走原生分享存相册；iOS HTTP/PWA 绝不触发 iframe/链接下载劫持，直接在本页灯箱提示长按存相册；桌面/Android 走 Blob 无跳转下载）
   async function saveOriginalImage(url, filename, btnEl = null) {
     if (!url) return;
     const safeName = String(filename || "hanako-image.png").trim() || "hanako-image.png";
@@ -520,7 +525,7 @@
       btnEl.textContent = "保存中…";
     }
     try {
-      // 1. 支持原生文件分享（iOS 15+ / Android over HTTPS）-> 直接唤起系统底部菜单「存储图像」进相册，绝不跳页
+      // 1. 支持原生文件分享（iOS 15+ / Android over HTTPS）-> 直接唤起系统菜单「存储图像」进相册，绝不跳页
       const canShareApi = typeof navigator !== "undefined" && typeof navigator.share === "function" && typeof navigator.canShare === "function";
       if (canShareApi) {
         try {
@@ -534,25 +539,20 @@
             }
           }
         } catch (err) {
-          if (err && err.name === "AbortError") return; // 用户取消分享菜单，安静留在原页
+          if (err && err.name === "AbortError") return;
         }
       }
 
-      // 2. 同源 /api/ 资源 -> 走网关强制 Content-Disposition: attachment 隐藏 iframe 下载，绝不替换当前页面
-      if (url.startsWith("/api/")) {
-        const dlUrl = `/_lan/download?path=${encodeURIComponent(url)}&name=${encodeURIComponent(safeName)}`;
-        const iframe = document.createElement("iframe");
-        iframe.style.cssText = "display:none;width:0;height:0;border:0;";
-        iframe.src = dlUrl;
-        document.body.appendChild(iframe);
-        setTimeout(() => { try { iframe.remove(); } catch { /* ignore */ } }, 15000);
-        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
-        showToast(isIOS ? "已触发下载；也可长按图片直接存相册" : "已开始下载原图");
+      // 2. iOS 局域网/专网 HTTP（或 PWA 主屏幕全屏）：iOS WebKit 会把任何 attachment/iframe 下载劫持成无返回键的全屏页！
+      //    因此绝不触发浏览器下载跳转，直接在本页带「关闭」按钮的灯箱展示原图，长按图像即可原生直存“照片”相册。
+      if (isIOSDevice()) {
+        openLightbox(url, "长按下方图像 → 存储到“照片”", safeName);
+        showToast("长按图像即可直接存储到相册");
         return;
       }
 
-      // 3. 外部 URL 兜底 -> Blob 静默触发下载
-      const resp = await fetch(url);
+      // 3. 桌面（Windows / macOS）与 Android：Blob 对象 URL 静默下载，绝不导航离开当前页
+      const resp = await fetch(url, { credentials: "same-origin" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const blob = await resp.blob();
       const objUrl = URL.createObjectURL(blob);
@@ -568,7 +568,8 @@
       }, 10000);
       showToast("已开始下载原图");
     } catch {
-      showToast("直接下载受限，可长按图片存储到相册");
+      openLightbox(url, "长按图像可存储到相册", safeName);
+      showToast("请长按图像保存原图");
     } finally {
       if (btnEl) {
         btnEl.disabled = false;

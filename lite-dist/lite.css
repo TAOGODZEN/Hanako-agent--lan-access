@@ -869,6 +869,9 @@ html, body {
   max-height: 100%;
   border-radius: 6px;
   object-fit: contain;
+  -webkit-touch-callout: default;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .md h1, .md h2, .md h3, .md h4 { margin: 10px 0 6px; line-height: 1.35; }
 .md h1 { font-size: 17px; }
