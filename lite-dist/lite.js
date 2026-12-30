@@ -1602,7 +1602,89 @@
     els.inputMsg.focus();
   }
 
-  // ── 群聊 / 频道 ──
+  // ── 群聊 / 频道（完整兼容 Hanako 1.6.x entries { actor, speaker, item } 与旧版 messages） ──
+  function parseChannelEntry(entry) {
+    if (!entry || typeof entry !== "object") return null;
+    const item = entry.item && typeof entry.item === "object" ? entry.item : null;
+    const speakerKind = entry.speaker?.kind || entry.actor || "";
+    const speakerId = entry.speaker?.id || entry.sender || entry.author || "";
+    const isSys = speakerKind === "system" || speakerId === "system" || item?.kind === "system";
+    const isUser = !isSys && (
+      speakerKind === "user" ||
+      speakerId === "owner" ||
+      speakerId === "user" ||
+      (state.bootstrap?.userName && speakerId === state.bootstrap.userName)
+    );
+
+    let text = "";
+    const media = [];
+    if (item) {
+      if (typeof item.text === "string" && item.text) {
+        text = item.text;
+      } else if (typeof item.body === "string" && item.body) {
+        text = item.body;
+      } else if (typeof item.summary === "string" && item.summary) {
+        text = item.summary;
+      } else if (item.kind === "image" || item.kind === "file") {
+        const url = item.fileRef?.url
+          || item.resource?.links?.content
+          || item.url
+          || (item.resource?.resourceId ? `/api/resources/${encodeURIComponent(item.resource.resourceId)}/content` : "");
+        const ext = String(item.ext || item.fileRef?.ext || item.name?.split(".").pop() || "IMG").replace(/^\./, "").toUpperCase();
+        const isImg = item.kind === "image" || item.fileRef?.kind === "image" || IMAGE_EXT_SET.has(ext.toLowerCase());
+        if (isImg && url) {
+          media.push({
+            id: entry.id || uuid(),
+            state: "ready",
+            url,
+            label: item.name || item.label || "群聊图像",
+            ext,
+            sizeText: formatByteSize(Number(item.size || item.fileRef?.size || 0)),
+          });
+        } else {
+          text = `[附件：${item.name || item.label || "文件"}]`;
+        }
+      } else if (item.kind === "sticker") {
+        text = `[表情${item.label || item.name ? `：${item.label || item.name}` : ""}]`;
+      } else if (item.kind === "proposal" && item.title) {
+        text = `[提案] ${item.title}`;
+      }
+    } else {
+      text = entry.body || entry.text || (Array.isArray(entry.items) ? entry.items.map((x) => x.text || "").join("\n") : "");
+    }
+
+    if (!stripInternalTags(text) && media.length === 0) return null;
+    return {
+      id: entry.id || entry.sourceEntryId || uuid(),
+      sourceEntryId: entry.sourceEntryId || entry.id || null,
+      role: isSys ? "system" : (isUser ? "user" : "assistant"),
+      sender: isSys || isUser ? "" : agentDisplayName(speakerId),
+      text,
+      thinking: "",
+      inThinking: false,
+      tools: [],
+      media,
+      streaming: false,
+    };
+  }
+
+  function appendChannelEntries(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return false;
+    let changed = false;
+    for (const raw of entries) {
+      const parsed = parseChannelEntry(raw);
+      if (!parsed) continue;
+      const dup = state.messages.some((m) =>
+        (parsed.id && m.id === parsed.id) ||
+        (parsed.sourceEntryId && m.sourceEntryId && m.sourceEntryId === parsed.sourceEntryId && m.text === parsed.text)
+      );
+      if (dup) continue;
+      state.messages.push(parsed);
+      changed = true;
+    }
+    return changed;
+  }
+
   async function openChannel(ch) {
     state.mode = "channel";
     state.currentChannel = ch;
@@ -1619,20 +1701,21 @@
     els.chatInner.innerHTML = '<div class="feed-loading">正在加载频道消息…</div>';
     try {
       const data = await apiJson(`/api/channels/${encodeURIComponent(ch.id)}?limit=40`);
-      const list = Array.isArray(data.messages) ? data.messages : (Array.isArray(data.entries) ? data.entries : []);
-      state.messages = list.map((m) => {
-        const sender = m.sender || m.author || "";
-        const isSys = sender === "system";
-        const isUser = sender === "user" || sender === state.bootstrap?.userName;
-        const bodyText = m.body || m.text || (Array.isArray(m.items) ? m.items.map((x) => x.text || "").join("\n") : "");
-        return {
-          id: m.id || uuid(),
-          role: isSys ? "system" : (isUser ? "user" : "assistant"),
-          sender: isSys ? "" : (isUser ? "我" : agentDisplayName(sender)),
-          text: bodyText,
-        };
-      });
+      if (state.mode !== "channel" || state.currentChannel?.id !== ch.id) return;
+      const list = Array.isArray(data.entries) ? data.entries : (Array.isArray(data.messages) ? data.messages : []);
+      state.messages = list.map(parseChannelEntry).filter(Boolean);
       renderMessages(true);
+      const last = list[list.length - 1];
+      if (last) {
+        apiJson(`/api/channels/${encodeURIComponent(ch.id)}/read`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            timestamp: last.occurredAt || last.timestamp || new Date().toISOString(),
+            ...(last.sourceEntryId ? { messageId: last.sourceEntryId } : {}),
+          }),
+        }).catch(() => {});
+      }
     } catch (err) {
       showToast(`加载频道失败：${err.message}`);
       state.messages = [];
@@ -1895,19 +1978,16 @@
       return;
     }
 
-    // 2. 群聊新消息实时推送
-    if (t === "channel_new_message" && msg.channelName && msg.message) {
+    // 2. 群聊新消息实时推送（兼容 1.6.x entries 与旧版 message 格式）
+    if ((t === "channel_new_message" || t === "channel_entries_updated") && msg.channelName) {
       if (state.mode === "channel" && state.currentChannel?.id === msg.channelName) {
-        const m = msg.message;
-        const sender = m.sender || "";
-        const isUser = sender === "user" || sender === state.bootstrap?.userName;
-        if (!isUser) {
-          state.messages.push({
-            id: m.id || uuid(),
-            role: sender === "system" ? "system" : "assistant",
-            sender: sender === "system" ? "" : agentDisplayName(sender),
-            text: m.body || m.text || "",
-          });
+        let changed = false;
+        if (Array.isArray(msg.entries) && msg.entries.length > 0) {
+          changed = appendChannelEntries(msg.entries);
+        } else if (msg.message) {
+          changed = appendChannelEntries([msg.message]);
+        }
+        if (changed) {
           scheduleRenderMessages(false);
         }
       }
@@ -2258,16 +2338,24 @@
     if (!text && images.length === 0 && files.length === 0) return;
 
     if (state.mode === "channel" && state.currentChannel) {
+      if (!text) return;
       els.inputMsg.value = "";
       autoResizeInput();
-      state.messages.push({ id: uuid(), role: "user", sender: "我", text });
+      const optimisticId = `ch_local_${uuid()}`;
+      const optimistic = { id: optimisticId, sourceEntryId: null, role: "user", sender: "", text };
+      state.messages.push(optimistic);
       renderMessages(true);
       try {
-        await apiJson(`/api/channels/${encodeURIComponent(state.currentChannel.id)}/messages`, {
+        const posted = await apiJson(`/api/channels/${encodeURIComponent(state.currentChannel.id)}/messages`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body: text }),
+          body: JSON.stringify({ text, body: text }),
         });
+        if (posted?.id) optimistic.sourceEntryId = posted.id;
+        if (Array.isArray(posted?.entries) && posted.entries[0]?.id) {
+          optimistic.id = posted.entries[0].id;
+          optimistic.sourceEntryId = posted.entries[0].sourceEntryId || posted.id || optimistic.sourceEntryId;
+        }
       } catch (err) {
         showToast(`频道发送失败：${err.message}`);
       }
