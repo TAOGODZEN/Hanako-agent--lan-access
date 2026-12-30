@@ -483,12 +483,13 @@
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
 
+  let lightboxCurrent = { url: "", name: "hanako-image.png" };
+
   function openLightbox(url, metaText, downloadName) {
     if (!url || !els.imgLightbox) return;
+    lightboxCurrent = { url, name: downloadName || "hanako-image.png" };
     els.imgLightboxImg.src = url;
     els.imgLightboxMeta.textContent = metaText || "生成图像";
-    els.imgLightboxDownload.href = url;
-    els.imgLightboxDownload.setAttribute("download", downloadName || "hanako-image.png");
     els.imgLightbox.hidden = false;
   }
 
@@ -496,6 +497,74 @@
     if (!els.imgLightbox) return;
     els.imgLightbox.hidden = true;
     els.imgLightboxImg.src = "";
+    lightboxCurrent = { url: "", name: "hanako-image.png" };
+  }
+
+  // 原地保存原图（绝不跳离当前页面：HTTPS 移动端优先调用系统分享存相册，桌面/HTTP 走隐藏 iframe 强制 attachment 下载）
+  async function saveOriginalImage(url, filename, btnEl = null) {
+    if (!url) return;
+    const safeName = String(filename || "hanako-image.png").trim() || "hanako-image.png";
+    const origLabel = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "保存中…";
+    }
+    try {
+      // 1. 支持原生文件分享（iOS 15+ / Android over HTTPS）-> 直接唤起系统底部菜单「存储图像」进相册，绝不跳页
+      const canShareApi = typeof navigator !== "undefined" && typeof navigator.share === "function" && typeof navigator.canShare === "function";
+      if (canShareApi) {
+        try {
+          const resp = await fetch(url, { credentials: "same-origin" });
+          if (resp.ok) {
+            const blob = await resp.blob();
+            const file = new File([blob], safeName, { type: blob.type || "image/png" });
+            if (navigator.canShare({ files: [file] })) {
+              await navigator.share({ files: [file], title: safeName });
+              return;
+            }
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") return; // 用户取消分享菜单，安静留在原页
+        }
+      }
+
+      // 2. 同源 /api/ 资源 -> 走网关强制 Content-Disposition: attachment 隐藏 iframe 下载，绝不替换当前页面
+      if (url.startsWith("/api/")) {
+        const dlUrl = `/_lan/download?path=${encodeURIComponent(url)}&name=${encodeURIComponent(safeName)}`;
+        const iframe = document.createElement("iframe");
+        iframe.style.cssText = "display:none;width:0;height:0;border:0;";
+        iframe.src = dlUrl;
+        document.body.appendChild(iframe);
+        setTimeout(() => { try { iframe.remove(); } catch { /* ignore */ } }, 15000);
+        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+        showToast(isIOS ? "已触发下载；也可长按图片直接存相册" : "已开始下载原图");
+        return;
+      }
+
+      // 3. 外部 URL 兜底 -> Blob 静默触发下载
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = safeName;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try { a.remove(); } catch { /* ignore */ }
+        URL.revokeObjectURL(objUrl);
+      }, 10000);
+      showToast("已开始下载原图");
+    } catch {
+      showToast("直接下载受限，可长按图片存储到相册");
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = origLabel || "保存原图";
+      }
+    }
   }
 
   function buildMediaCardEl(item, onToggle) {
@@ -598,11 +667,13 @@
     const acts = document.createElement("div");
     acts.className = "media-figure-actions";
 
-    const dl = document.createElement("a");
+    const dl = document.createElement("button");
+    dl.type = "button";
     dl.className = "media-text-btn";
-    dl.href = item.url;
-    dl.setAttribute("download", item.label || "hanako-image.png");
     dl.textContent = "保存原图";
+    dl.addEventListener("click", () => {
+      void saveOriginalImage(item.url, item.label || "hanako-image.png", dl);
+    });
 
     const foldBtn = document.createElement("button");
     foldBtn.type = "button";
@@ -2833,6 +2904,11 @@
   if (els.selectFontSize) {
     els.selectFontSize.addEventListener("change", () => {
       applyTypography(els.selectFontFamily?.value || "sans", els.selectFontSize.value, true);
+    });
+  }
+  if (els.imgLightboxDownload) {
+    els.imgLightboxDownload.addEventListener("click", () => {
+      void saveOriginalImage(lightboxCurrent.url, lightboxCurrent.name, els.imgLightboxDownload);
     });
   }
   if (els.btnLightboxClose) {

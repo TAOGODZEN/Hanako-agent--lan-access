@@ -2063,6 +2063,59 @@ async function handleLanRequest(req, res) {
     return;
   }
 
+  // 1a-3. 强制附件下载代理（强制 Content-Disposition: attachment，防止 iOS Safari / PWA 点保存原图时跳离当前页卡死）
+  if (pathname === "/_lan/download" && req.method === "GET") {
+    const principal = authenticateRequest(req);
+    if (!principal) {
+      sendJson(res, 401, { error: "unauthorized" });
+      return;
+    }
+    const rawTarget = String(parsedUrl.searchParams.get("path") || "").trim();
+    if (!rawTarget.startsWith("/api/") || rawTarget.includes("..") || rawTarget.includes("://")) {
+      sendJson(res, 400, { error: "invalid_download_path" });
+      return;
+    }
+    const rawName = path.basename(String(parsedUrl.searchParams.get("name") || "hanako-image.png"))
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+      .trim() || "hanako-image.png";
+    const asciiName = rawName.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "_") || "hanako-image.png";
+    const info = readHanaServerInfo();
+    if (!info) {
+      sendJson(res, 503, { error: "hana_server_unavailable" });
+      return;
+    }
+    const upReq = http.request({
+      hostname: "127.0.0.1",
+      port: info.port,
+      path: rawTarget,
+      method: "GET",
+      agent: upstreamAgent,
+      headers: {
+        Authorization: `Bearer ${info.token || ""}`,
+      },
+    }, (upRes) => {
+      const ct = upRes.headers["content-type"] || "application/octet-stream";
+      const outHeaders = {
+        "Content-Type": ct,
+        "Content-Disposition": `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(rawName)}`,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      };
+      if (upRes.headers["content-length"]) {
+        outHeaders["Content-Length"] = upRes.headers["content-length"];
+      }
+      res.writeHead(upRes.statusCode || 200, outHeaders);
+      upRes.pipe(res);
+    });
+    upReq.on("error", (err) => {
+      if (!res.headersSent) {
+        sendJson(res, 502, { error: "download_proxy_failed", message: err.message });
+      }
+    });
+    upReq.end();
+    return;
+  }
+
   // 1b. 网关注入的桥接脚本、适配样式、外观预同步与双向模式切换组件
   if (pathname === "/_lan/server-appearance.js") {
     const appearance = await fetchHostAppearance();
