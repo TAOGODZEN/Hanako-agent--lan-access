@@ -358,6 +358,23 @@ export default defineApp(async (sdk) => {
       }
     });
 
+    // 修改已授权设备自定义备注名（使用 app.put 确保 100% 兼容 Hana App SDK 路由注册器）
+    app.put("/sessions/:id", async (c) => {
+      const id = encodeURIComponent(c.req.param("id"));
+      let body = {};
+      try { body = await c.req.json(); } catch { /* ignore */ }
+      try {
+        const { status, data } = await callGatewayJson(`/control/sessions/${id}`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ deviceName: body?.deviceName || "" }),
+        });
+        return c.json(data, status);
+      } catch (err) {
+        return c.json({ ok: false, error: errorMessage(err) }, 500);
+      }
+    });
+
     // 移除单台已授权设备 / 全部下线
     app.delete("/sessions/:id", async (c) => {
       const id = encodeURIComponent(c.req.param("id"));

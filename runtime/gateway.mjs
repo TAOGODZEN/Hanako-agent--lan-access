@@ -1457,7 +1457,7 @@ async function serveLiveLanClient(req, res, subPath) {
       `<link rel="apple-touch-icon" href="/mobile/icon.png">`,
       `<script src="/_lan/server-appearance.js"></script>`,
       `<script src="/_lan/live-bridge.js"></script>`,
-      `<link rel="stylesheet" href="/_lan/live-mobile.css?v=2.3.3">`,
+      `<link rel="stylesheet" href="/_lan/live-mobile.css?v=2.4.0">`,
       `<link rel="stylesheet" href="/_lan/lan-switcher.css">`,
       `<script src="/_lan/lan-switcher.js" defer></script>`,
     ].join("\n    ");
@@ -1989,6 +1989,76 @@ async function handleLanRequest(req, res) {
       sendJson(res, result.status, result.data);
     } catch (err) {
       sendJson(res, 502, { error: "feed_lite_failed", message: err.message });
+    }
+    return;
+  }
+
+  // 1a-2. 极简视图文档/代码附件安全上传接口（仅已鉴权设备可调用，最大 12 MB，落盘于插件私有 uploads 目录并尝试同步到 Hanako）
+  if (pathname === "/_lan/upload-file" && req.method === "POST") {
+    const principal = authenticateRequest(req);
+    if (!principal) {
+      sendJson(res, 401, { error: "unauthorized" });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req, 18 * 1024 * 1024);
+      const rawName = path.basename(String(body?.name || "attachment.bin")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "attachment.bin";
+      const safeName = rawName.slice(0, 120);
+      const b64 = typeof body?.dataBase64 === "string" ? body.dataBase64 : "";
+      if (!b64) {
+        sendJson(res, 400, { error: "empty_file" });
+        return;
+      }
+      const buf = Buffer.from(b64, "base64");
+      if (buf.length === 0 || buf.length > 12 * 1024 * 1024) {
+        sendJson(res, 413, { error: "file_too_large", message: "单个文件不能超过 12 MB" });
+        return;
+      }
+      const uploadDir = path.join(DATA_DIR, "uploads");
+      fs.mkdirSync(uploadDir, { recursive: true });
+      // 自动清理超过 30 个的历史上传文件，避免长期占用磁盘
+      try {
+        const existing = fs.readdirSync(uploadDir)
+          .map((f) => {
+            const fp = path.join(uploadDir, f);
+            try { return { fp, mtime: fs.statSync(fp).mtimeMs }; } catch { return null; }
+          })
+          .filter(Boolean)
+          .sort((a, b) => b.mtime - a.mtime);
+        for (const old of existing.slice(30)) {
+          try { fs.unlinkSync(old.fp); } catch { /* ignore */ }
+        }
+      } catch { /* ignore */ }
+
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const savedPath = path.join(uploadDir, `${stamp}-${safeName}`);
+      fs.writeFileSync(savedPath, buf);
+
+      let finalPath = savedPath;
+      const info = readHanaServerInfo();
+      if (info) {
+        try {
+          const upRes = await fetchUpstreamPostJson(info, "/api/upload", {
+            paths: [savedPath],
+            ...(typeof body?.sessionPath === "string" && body.sessionPath ? { sessionPath: body.sessionPath } : {}),
+          });
+          const dest = upRes?.json?.uploads?.[0]?.dest;
+          if (typeof dest === "string" && dest) {
+            finalPath = dest;
+          }
+        } catch { /* 回退直接使用本地已落盘路径 */ }
+      }
+      sendJson(res, 200, {
+        ok: true,
+        name: safeName,
+        size: buf.length,
+        destPath: finalPath,
+      });
+    } catch (err) {
+      sendJson(res, err.message === "body_too_large" ? 413 : 400, {
+        error: "upload_failed",
+        message: err.message === "body_too_large" ? "文件过大（上限 12 MB）" : err.message,
+      });
     }
     return;
   }
@@ -2830,6 +2900,28 @@ const controlServer = http.createServer(async (req, res) => {
       }
       rec.status = "rejected";
       appendAuditLog({ type: "warn", ip: rec.ip, deviceName: rec.deviceName, detail: `电脑端已拒绝连接（核对码 ${rec.verifyCode}）` });
+      sendJson(res, 200, { ok: true, status: buildStatusPayload() });
+      return;
+    }
+
+    // 重命名已授权设备自定义备注（如“我的手机”“家里 iPad”）
+    if (p.startsWith("/control/sessions/") && (req.method === "PUT" || req.method === "PATCH")) {
+      const id = decodeURIComponent(p.slice("/control/sessions/".length));
+      const body = await readJsonBody(req);
+      const nextName = String(body?.deviceName || "").trim().slice(0, 40);
+      if (!nextName) {
+        sendJson(res, 400, { ok: false, error: "备注名不能为空" });
+        return;
+      }
+      const hit = state.sessions.find((s) => s.id === id);
+      if (!hit) {
+        sendJson(res, 404, { ok: false, error: "设备不存在或已离线移除" });
+        return;
+      }
+      const prevName = hit.deviceName || "信任设备";
+      hit.deviceName = nextName;
+      saveState(state);
+      appendAuditLog({ type: "info", ip: hit.ip, deviceName: nextName, detail: `已将设备备注从「${prevName}」修改为「${nextName}」` });
       sendJson(res, 200, { ok: true, status: buildStatusPayload() });
       return;
     }

@@ -21,11 +21,16 @@
     selectAgent: $("select-agent"),
     selectCwd: $("select-cwd"),
     btnNewChat: $("btn-new-chat"),
+    btnNotifyToggle: $("btn-notify-toggle"),
     dtabSessions: $("dtab-sessions"),
     dtabChannels: $("dtab-channels"),
     chCount: $("ch-count"),
+    sessionSearchWrap: $("session-search-wrap"),
+    inputSessionSearch: $("input-session-search"),
     sessionList: $("session-list"),
     channelList: $("channel-list"),
+    metaThemeColor: $("meta-theme-color"),
+    metaStatusBar: $("meta-status-bar"),
     chatScroll: $("chat-scroll"),
     chatInner: $("chat-inner"),
     welcomeEmpty: $("welcome-empty"),
@@ -102,7 +107,11 @@
     autoFollowBottom: true,
     contextUsage: null, // { tokens, window, percent, windowEstimated }
     compacting: false,
+    sessionQuery: "",
+    confirmArchivePath: null,
+    notifyEnabled: true,
     pendingImages: [], // [{ id, data, mimeType, previewUrl, sizeKb }]
+    pendingFiles: [], // [{ id, name, mimeType, dataBase64, sizeKb, ext }]
     pendingApproval: null, // { id, kind, title, detail, raw }
     feedItems: [],
     feedIdx: 0,
@@ -413,6 +422,17 @@
     md.hidden = true;
     bubble.appendChild(md);
 
+    // 整条回复一键复制栏（仅回复完成且有正文时显示）
+    const foot = document.createElement("div");
+    foot.className = "msg-foot-actions";
+    foot.hidden = true;
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "msg-copy-btn";
+    copyBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>复制</span>';
+    foot.appendChild(copyBtn);
+    bubble.appendChild(foot);
+
     wrap.appendChild(bubble);
     const dom = {
       wrap,
@@ -424,6 +444,8 @@
       toolsSum,
       toolsBody,
       md,
+      foot,
+      copyBtn,
       codeKeys: [],
     };
     patchAssistantBubbleDom(dom, m);
@@ -496,6 +518,10 @@
       dom.md.hidden = true;
       dom.md.innerHTML = "";
     }
+    const plainReply = stripInternalTags(m.text || "");
+    const showCopy = !m.streaming && Boolean(plainReply);
+    dom.foot.hidden = !showCopy;
+    dom.copyBtn._copyText = showCopy ? plainReply : "";
     dom.bubble.classList.toggle("no-body", dom.md.hidden);
   }
 
@@ -565,9 +591,16 @@
     scrollToBottom(forceScroll);
   }
 
-  // 事件委托：代码块一键复制
+  // 事件委托：代码块一键复制 + 整条回复一键复制
   els.chatInner.addEventListener("click", (ev) => {
-    const btn = ev.target instanceof Element ? ev.target.closest("[data-copy-idx]") : null;
+    const el = ev.target instanceof Element ? ev.target : null;
+    if (!el) return;
+    const msgCopyBtn = el.closest(".msg-copy-btn");
+    if (msgCopyBtn && typeof msgCopyBtn._copyText === "string" && msgCopyBtn._copyText) {
+      copyToClipboard(msgCopyBtn._copyText).then((ok) => showToast(ok ? "已复制整条回复" : "复制失败"));
+      return;
+    }
+    const btn = el.closest("[data-copy-idx]");
     if (!btn) return;
     const idx = Number(btn.getAttribute("data-copy-idx"));
     const code = codeBlockMap.get(idx);
@@ -653,6 +686,71 @@
     const isDark = mode ? mode === "dark" : detectInitialIsDark();
     els.btnTheme.innerHTML = isDark ? SUN_SVG : MOON_SVG;
     els.btnTheme.title = isDark ? "切换至浅色（暖纸）" : "切换至深色（青夜）";
+    // 同步 PWA 顶部状态栏与主题色，添加到主屏幕全屏打开时与暖纸/青夜浑然一体
+    if (els.metaThemeColor) {
+      els.metaThemeColor.setAttribute("content", isDark ? "#383E43" : "#F8F4ED");
+    }
+    if (els.metaStatusBar) {
+      els.metaStatusBar.setAttribute("content", isDark ? "black-translucent" : "default");
+    }
+  }
+
+  // ── 后台轻提醒（标题闪烁 + 轻震动 + 可选系统通知，切回前台自动恢复） ──
+  const NOTIFY_STORAGE_KEY = "hana_lite_notify";
+  let titleFlashTimer = null;
+  try {
+    const savedNotify = localStorage.getItem(NOTIFY_STORAGE_KEY);
+    state.notifyEnabled = savedNotify !== "0";
+  } catch { state.notifyEnabled = true; }
+
+  function renderNotifyToggle() {
+    if (!els.btnNotifyToggle) return;
+    els.btnNotifyToggle.classList.toggle("active", !!state.notifyEnabled);
+    els.btnNotifyToggle.title = state.notifyEnabled ? "后台完成与审批提醒：已开启（点击切换）" : "后台完成与审批提醒：已关闭（点击开启）";
+  }
+  renderNotifyToggle();
+
+  function clearTitleAlert() {
+    if (titleFlashTimer) {
+      clearInterval(titleFlashTimer);
+      titleFlashTimer = null;
+    }
+    if (document.title !== "Hanako") document.title = "Hanako";
+  }
+
+  function notifyUser(kind, title, body) {
+    if (!state.notifyEnabled) return;
+    const isBg = !!document.hidden;
+    if (!isBg && kind !== "approval") return;
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(kind === "approval" ? [80, 50, 80] : [45]);
+      }
+    } catch { /* ignore */ }
+    if (isBg) {
+      const tag = kind === "approval" ? "【待确认】Hanako" : "【已回复】Hanako";
+      clearTitleAlert();
+      let flip = true;
+      document.title = tag;
+      titleFlashTimer = setInterval(() => {
+        if (!document.hidden) {
+          clearTitleAlert();
+          return;
+        }
+        flip = !flip;
+        document.title = flip ? tag : "Hanako";
+      }, 1200);
+      try {
+        if (typeof Notification === "function" && Notification.permission === "granted") {
+          const n = new Notification(title || "Hanako", {
+            body: String(body || "").slice(0, 90),
+            icon: "/lite/icon.png",
+            tag: `hana-lite-${kind}`,
+          });
+          setTimeout(() => { try { n.close(); } catch { /* ignore */ } }, 6000);
+        }
+      } catch { /* ignore */ }
+    }
   }
 
   try {
@@ -808,15 +906,27 @@
 
   function renderSessionList() {
     els.sessionList.innerHTML = "";
-    if (!state.sessions.length) {
-      els.sessionList.innerHTML = '<div class="list-empty">暂无历史会话</div>';
+    const q = (state.sessionQuery || "").trim().toLowerCase();
+    const filtered = q
+      ? state.sessions.filter((s) => {
+          const hay = `${s.title || ""} ${s.firstMessage || ""} ${s.agentName || ""} ${agentDisplayName(s.agentId)}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : state.sessions;
+
+    if (!filtered.length) {
+      els.sessionList.innerHTML = `<div class="list-empty">${q ? "未找到匹配的历史会话" : "暂无历史会话"}</div>`;
       return;
     }
     const curPath = state.mode === "chat" ? state.currentSession?.path : null;
-    for (const s of state.sessions) {
+    for (const s of filtered) {
+      const row = document.createElement("div");
+      const isCur = curPath && normalizePath(s.path) === normalizePath(curPath);
+      row.className = `list-row${isCur ? " active" : ""}`;
+
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `list-item${s.path === curPath ? " active" : ""}`;
+      btn.className = "list-item";
       const title = document.createElement("div");
       title.className = "list-item-title";
       if (s.listStatus?.isStreaming) {
@@ -832,10 +942,54 @@
       btn.appendChild(title);
       btn.appendChild(meta);
       btn.addEventListener("click", () => {
+        state.confirmArchivePath = null;
         setDrawerOpen(false);
         void openSession(s);
       });
-      els.sessionList.appendChild(btn);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      const isConfirm = state.confirmArchivePath === s.path;
+      delBtn.className = `list-del-btn${isConfirm ? " confirm" : ""}`;
+      delBtn.textContent = isConfirm ? "归档?" : "×";
+      delBtn.title = isConfirm ? "再次点击确认归档此对话" : "归档移除此对话";
+      delBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (state.confirmArchivePath !== s.path) {
+          state.confirmArchivePath = s.path;
+          renderSessionList();
+          return;
+        }
+        state.confirmArchivePath = null;
+        void archiveSession(s);
+      });
+
+      row.appendChild(btn);
+      row.appendChild(delBtn);
+      els.sessionList.appendChild(row);
+    }
+  }
+
+  async function archiveSession(sess) {
+    if (!sess?.path) return;
+    try {
+      await apiJson("/api/sessions/archive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: sess.path,
+          ...(sess.sessionId ? { sessionId: sess.sessionId } : {}),
+        }),
+      });
+      state.sessions = state.sessions.filter((x) => !isSameSessionRef(x, sess));
+      if (state.mode === "chat" && state.currentSession && isSameSessionRef(state.currentSession, sess)) {
+        startNewChat();
+      } else {
+        renderSessionList();
+      }
+      showToast("已归档该对话");
+    } catch (err) {
+      showToast(`归档失败：${err.message}`);
     }
   }
 
@@ -1274,6 +1428,7 @@
         patchAssistantBubbleDom(state.streamDom, target);
       }
     }
+    const hadLiveReply = !!state.receivedStreamChunkInTurn;
     const needHistoryPull = !!(forceReconcile || state.streamDirty || !state.receivedStreamChunkInTurn);
     const hasSessionInList = state.currentSession
       ? state.sessions.some((s) => isSameSessionRef(s, state.currentSession))
@@ -1283,6 +1438,9 @@
     state.receivedStreamChunkInTurn = false;
     state.streamDirty = false;
     setStreaming(false);
+    if (hadLiveReply && target) {
+      notifyUser("done", "Hanako 已回复完成", stripInternalTags(target.text || "") || "点击查看最新回复");
+    }
     // 正常顺畅流完的已有会话不重复拉取全量历史，省掉弱网冗余流量
     if (!hasSessionInList) {
       void loadSessions();
@@ -1584,6 +1742,7 @@
     els.approvalTitle.textContent = title;
     els.approvalDetail.textContent = detail;
     els.approvalBar.hidden = false;
+    notifyUser("approval", "Hanako 待确认操作", title);
   }
 
   function hideApproval() {
@@ -1658,9 +1817,34 @@
     });
   }
 
+  function readDocFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      if (file.size > 12 * 1024 * 1024) {
+        reject(new Error(`「${file.name}」超过 12 MB 上限`));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error(`读取文件「${file.name}」失败`));
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        const b64 = res.includes(",") ? res.split(",")[1] : res;
+        const ext = (file.name.split(".").pop() || "FILE").slice(0, 4).toUpperCase();
+        resolve({
+          id: uuid(),
+          name: file.name || "附件",
+          mimeType: file.type || "application/octet-stream",
+          dataBase64: b64,
+          sizeKb: Math.max(1, Math.round(file.size / 1024)),
+          ext,
+        });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function renderPendingImages() {
     els.imgStrip.innerHTML = "";
-    els.imgStrip.hidden = state.pendingImages.length === 0;
+    els.imgStrip.hidden = state.pendingImages.length === 0 && state.pendingFiles.length === 0;
     for (const im of state.pendingImages) {
       const chip = document.createElement("div");
       chip.className = "img-chip";
@@ -1681,13 +1865,39 @@
       chip.appendChild(rm);
       els.imgStrip.appendChild(chip);
     }
+    for (const f of state.pendingFiles) {
+      const chip = document.createElement("div");
+      chip.className = "img-chip";
+      const icon = document.createElement("span");
+      icon.className = "file-chip-icon";
+      icon.textContent = f.ext || "DOC";
+      const nm = document.createElement("span");
+      nm.className = "file-chip-name";
+      nm.textContent = f.name;
+      nm.title = `${f.name} (${f.sizeKb} KB)`;
+      const info = document.createElement("span");
+      info.textContent = f.sizeKb >= 1024 ? `${(f.sizeKb / 1024).toFixed(1)} MB` : `${f.sizeKb} KB`;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.addEventListener("click", () => {
+        state.pendingFiles = state.pendingFiles.filter((x) => x.id !== f.id);
+        renderPendingImages();
+      });
+      chip.appendChild(icon);
+      chip.appendChild(nm);
+      chip.appendChild(info);
+      chip.appendChild(rm);
+      els.imgStrip.appendChild(chip);
+    }
   }
 
-  // ── 发送消息（会话 / 群聊频道） ──
+  // ── 发送消息（会话 / 群聊频道，支持图片压缩 + 文档附件上传） ──
   async function sendMessage(overrideText = null, feedContext = null) {
     const text = (overrideText != null ? overrideText : els.inputMsg.value).trim();
     const images = state.pendingImages.slice();
-    if (!text && images.length === 0) return;
+    const files = state.pendingFiles.slice();
+    if (!text && images.length === 0 && files.length === 0) return;
 
     if (state.mode === "channel" && state.currentChannel) {
       els.inputMsg.value = "";
@@ -1717,7 +1927,12 @@
       autoResizeInput();
     }
     state.pendingImages = [];
+    state.pendingFiles = [];
     renderPendingImages();
+
+    const defaultLabel = files.length > 0
+      ? `[附件：${files.map((x) => x.name).join("、")}]`
+      : "[图片]";
 
     // 若尚未建立会话，先调用 /api/sessions/new-detached 创建新会话
     if (!state.currentSession) {
@@ -1729,7 +1944,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             agentId,
-            firstMessage: text || "[图片]",
+            firstMessage: text || defaultLabel,
             ...(cwd ? { cwd } : {}),
             namespace: "home",
             recordWorkspaceHistory: true,
@@ -1741,7 +1956,7 @@
         state.currentSession = {
           sessionId: created.sessionId,
           path: created.path,
-          title: text.slice(0, 28) || "新对话",
+          title: (text || defaultLabel).slice(0, 28) || "新对话",
           agentId,
           cwd: created.cwd || cwd,
         };
@@ -1753,12 +1968,46 @@
       }
     }
 
+    // 若有文档/代码附件，先通过网关私有安全接口上传至电脑端并拿到真实路径
+    const uploadedRefs = [];
+    if (files.length > 0) {
+      showToast(`正在上传 ${files.length} 个附件…`);
+      for (const f of files) {
+        try {
+          const up = await apiJson("/_lan/upload-file", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: f.name,
+              mimeType: f.mimeType,
+              dataBase64: f.dataBase64,
+              sessionPath: state.currentSession.path,
+            }),
+          });
+          if (up?.destPath) {
+            uploadedRefs.push({ name: up.name || f.name, destPath: up.destPath });
+          }
+        } catch (err) {
+          showToast(`附件「${f.name}」上传失败：${err.message}`);
+          return;
+        }
+      }
+    }
+
+    const displayText = uploadedRefs.length > 0
+      ? `${text ? `${text}\n` : ""}${uploadedRefs.map((u) => `📎 ${u.name}`).join("  ")}`
+      : (text || "[图片]");
+
+    const promptText = uploadedRefs.length > 0
+      ? `${text || "请查看并分析我上传的附件："}\n\n${uploadedRefs.map((u) => `[用户上传附件: ${u.name}，本机路径: ${u.destPath}]`).join("\n")}`
+      : (text || "请查看这张图片");
+
     const clientMessageId = `lite-${uuid()}`;
     state.messages.push({
       id: clientMessageId,
       clientMessageId,
       role: "user",
-      text: text || "[图片]",
+      text: displayText,
       images,
     });
     state.streamMsgId = null;
@@ -1775,10 +2024,10 @@
     const payload = {
       type: "prompt",
       clientMessageId,
-      text: text || "请查看这张图片",
+      text: promptText,
       sessionId: state.currentSession.sessionId,
       sessionPath: state.currentSession.path,
-      displayMessage: { text: text || "[图片]" },
+      displayMessage: { text: displayText },
     };
     if (images.length > 0) {
       payload.images = images.map((im) => ({ type: "image", data: im.data, mimeType: im.mimeType }));
@@ -2076,14 +2325,41 @@
     els.dtabChannels.classList.remove("active");
     els.sessionList.hidden = false;
     els.channelList.hidden = true;
+    if (els.sessionSearchWrap) els.sessionSearchWrap.hidden = false;
   });
   els.dtabChannels.addEventListener("click", () => {
     els.dtabChannels.classList.add("active");
     els.dtabSessions.classList.remove("active");
     els.channelList.hidden = false;
     els.sessionList.hidden = true;
+    if (els.sessionSearchWrap) els.sessionSearchWrap.hidden = true;
     void loadChannels();
   });
+
+  if (els.inputSessionSearch) {
+    els.inputSessionSearch.addEventListener("input", () => {
+      state.sessionQuery = els.inputSessionSearch.value || "";
+      state.confirmArchivePath = null;
+      renderSessionList();
+    });
+  }
+
+  if (els.btnNotifyToggle) {
+    els.btnNotifyToggle.addEventListener("click", () => {
+      state.notifyEnabled = !state.notifyEnabled;
+      try { localStorage.setItem(NOTIFY_STORAGE_KEY, state.notifyEnabled ? "1" : "0"); } catch { /* ignore */ }
+      renderNotifyToggle();
+      if (state.notifyEnabled) {
+        if (typeof Notification === "function" && Notification.permission === "default") {
+          Notification.requestPermission().catch(() => {});
+        }
+        showToast("已开启后台回复与审批提醒");
+      } else {
+        clearTitleAlert();
+        showToast("已关闭后台提醒");
+      }
+    });
+  }
 
   els.btnTheme.addEventListener("click", () => {
     const cur = document.documentElement.getAttribute("data-lite-theme");
@@ -2168,10 +2444,23 @@
     els.fileImage.value = "";
     for (const f of files) {
       try {
-        const compressed = await compressImageFile(f);
-        state.pendingImages.push(compressed);
+        if (f.type && f.type.startsWith("image/")) {
+          if (state.pendingImages.length >= 4) {
+            showToast("单次最多添加 4 张图片");
+            continue;
+          }
+          const compressed = await compressImageFile(f);
+          state.pendingImages.push(compressed);
+        } else {
+          if (state.pendingFiles.length >= 4) {
+            showToast("单次最多添加 4 个文档附件");
+            continue;
+          }
+          const doc = await readDocFileAsBase64(f);
+          state.pendingFiles.push(doc);
+        }
       } catch (err) {
-        showToast(err.message || "图片处理失败");
+        showToast(err.message || "附件处理失败");
       }
     }
     renderPendingImages();
@@ -2322,7 +2611,10 @@
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) handleAppResume();
+    if (!document.hidden) {
+      clearTitleAlert();
+      handleAppResume();
+    }
   });
   window.addEventListener("online", handleAppResume);
   window.addEventListener("pageshow", (ev) => {

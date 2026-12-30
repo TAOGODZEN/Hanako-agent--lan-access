@@ -285,12 +285,22 @@ function updatePairCountdown() {
   }
 }
 
+let editingSessionId = null;
+
 function renderSessions(sessions) {
   const list = Array.isArray(sessions) ? sessions : [];
   els.sessionCount.textContent = String(list.length);
   els.btnKickAll.hidden = list.length === 0;
+  // 若正在行内编辑某台设备备注，避免后台轮询把输入框刷掉
+  if (editingSessionId && list.some((x) => x.id === editingSessionId)) {
+    const activeInput = els.sessionList.querySelector("input[data-rename-input]");
+    if (activeInput && document.activeElement === activeInput) {
+      return;
+    }
+  }
   els.sessionList.innerHTML = "";
   if (list.length === 0) {
+    editingSessionId = null;
     const div = document.createElement("div");
     div.className = "empty-tip";
     div.textContent = "暂无已授权设备，使用上方「生成一次性配对」扫码即可自动授权";
@@ -303,6 +313,55 @@ function renderSessions(sessions) {
 
     const main = document.createElement("div");
     main.className = "key-main";
+
+    if (editingSessionId === s.id) {
+      const editRow = document.createElement("div");
+      editRow.className = "device-title-row";
+      editRow.style.gap = "6px";
+
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "input";
+      inp.setAttribute("data-rename-input", s.id);
+      inp.maxLength = 40;
+      inp.value = s.deviceName || "";
+      inp.placeholder = "输入设备备注（如：我的手机）";
+      inp.style.cssText = "height:28px;font-size:12.5px;padding:0 8px;flex:1;min-width:110px;";
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn btn-primary btn-sm";
+      saveBtn.textContent = "保存";
+      saveBtn.addEventListener("click", () => handleRenameSession(s.id, inp.value));
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-secondary btn-sm";
+      cancelBtn.textContent = "取消";
+      cancelBtn.addEventListener("click", () => {
+        editingSessionId = null;
+        renderSessions(currentState?.gateway?.sessions);
+      });
+
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          void handleRenameSession(s.id, inp.value);
+        } else if (ev.key === "Escape") {
+          editingSessionId = null;
+          renderSessions(currentState?.gateway?.sessions);
+        }
+      });
+
+      editRow.appendChild(inp);
+      editRow.appendChild(saveBtn);
+      editRow.appendChild(cancelBtn);
+      main.appendChild(editRow);
+      row.appendChild(main);
+      els.sessionList.appendChild(row);
+      setTimeout(() => { inp.focus(); inp.select(); }, 20);
+      continue;
+    }
 
     const titleRow = document.createElement("div");
     titleRow.className = "device-title-row";
@@ -336,14 +395,29 @@ function renderSessions(sessions) {
     main.appendChild(titleRow);
     main.appendChild(meta);
 
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
+
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "btn btn-secondary btn-sm";
+    renameBtn.textContent = "改名";
+    renameBtn.addEventListener("click", () => {
+      editingSessionId = s.id;
+      renderSessions(currentState?.gateway?.sessions);
+    });
+
     const kickBtn = document.createElement("button");
     kickBtn.type = "button";
     kickBtn.className = "btn btn-danger btn-sm";
     kickBtn.textContent = "踢下线";
     kickBtn.addEventListener("click", () => handleKickSession(s.id));
 
+    actions.appendChild(renameBtn);
+    actions.appendChild(kickBtn);
+
     row.appendChild(main);
-    row.appendChild(kickBtn);
+    row.appendChild(actions);
     els.sessionList.appendChild(row);
   }
 }
@@ -747,6 +821,26 @@ async function handlePairDecision(id, approve) {
   } catch (err) {
     showToast(`处理失败：${err.message}`);
     await refreshState(true);
+  }
+}
+
+async function handleRenameSession(id, nextName) {
+  const trimmed = String(nextName || "").trim();
+  if (!trimmed) {
+    showToast("请输入设备备注名");
+    return;
+  }
+  try {
+    const data = await apiJson(`/sessions/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceName: trimmed }),
+    });
+    editingSessionId = null;
+    if (data?.status) renderState({ ...currentState, gateway: data.status });
+    showToast(`已将设备备注修改为「${trimmed}」`);
+  } catch (err) {
+    showToast(`修改备注失败：${err.message}`);
   }
 }
 
