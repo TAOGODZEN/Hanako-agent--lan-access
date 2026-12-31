@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>局域网访问</title>
-  <link rel="stylesheet" href="./assets/panel.css?v=2.3.1">
+  <link rel="stylesheet" href="./assets/panel.css?v=2.4.1">
 </head>
 <body>
   <main class="lan-root">
@@ -16,13 +16,27 @@
         </div>
         <p class="lan-sub" id="status-sub">正在连接局域网控制服务…</p>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh" title="刷新状态">刷新</button>
+      <div class="lan-header-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-doctor" title="检测端口、网卡与连通状态">自检</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh" title="刷新状态">刷新</button>
+      </div>
     </header>
 
     <section class="alert alert-warn" id="alert-box" hidden>
       <div class="alert-text" id="alert-text"></div>
       <button type="button" class="btn btn-sm" id="btn-retry">重试</button>
     </section>
+
+    <!-- 一键连接诊断结果（点击右上角“自检”时展开） -->
+    <div class="section-group" id="doctor-section" hidden>
+      <div class="section-head-row">
+        <div class="card-title">连接诊断 <span class="badge badge-subtle" id="doctor-badge">检测中</span></div>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-doctor-close">收起</button>
+      </div>
+      <section class="card">
+        <div class="doctor-list" id="doctor-list"></div>
+      </section>
+    </div>
 
     <!-- 0. 待批准连接请求（手机发起“请求电脑端允许连接”时自动弹出） -->
     <div class="section-group" id="pending-section" hidden>
@@ -278,6 +292,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   </main>
 
-  <script type="module" src="./assets/panel.js?v=2.3.1"></script>
+  <script type="module" src="./assets/panel.js?v=2.4.1"></script>
 </body>
 </html>

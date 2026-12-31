@@ -451,6 +451,16 @@ export default defineApp(async (sdk) => {
       }
     });
 
+    // 连接一键自检诊断（Doctor）
+    app.get("/doctor", async (c) => {
+      try {
+        const { status, data } = await callGatewayJson("/control/doctor");
+        return c.json(data, status);
+      } catch (err) {
+        return c.json({ ok: false, overall: "fail", error: errorMessage(err), checks: [] }, 200);
+      }
+    });
+
     // 获取当前局域网或远程专网二维码 SVG（支持传入 origin 或 ip/port，以及 pairToken）
     app.get("/qr.svg", async (c) => {
       const origin = c.req.query("origin") || "";

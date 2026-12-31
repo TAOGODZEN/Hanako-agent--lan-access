@@ -12,7 +12,12 @@ const els = {
   alertBox: $("alert-box"),
   alertText: $("alert-text"),
   btnRetry: $("btn-retry"),
+  btnDoctor: $("btn-doctor"),
   btnRefresh: $("btn-refresh"),
+  doctorSection: $("doctor-section"),
+  doctorBadge: $("doctor-badge"),
+  doctorList: $("doctor-list"),
+  btnDoctorClose: $("btn-doctor-close"),
   pendingSection: $("pending-section"),
   pendingList: $("pending-list"),
   toggleLan: $("toggle-lan"),
@@ -977,7 +982,82 @@ async function handleSaveRemote(clearOrigin = false) {
   }
 }
 
+async function handleRunDoctor() {
+  if (!els.btnDoctor || !els.doctorSection) return;
+  els.btnDoctor.disabled = true;
+  els.doctorSection.hidden = false;
+  els.doctorBadge.textContent = "检测中…";
+  els.doctorBadge.className = "badge badge-subtle";
+  els.doctorList.innerHTML = '<div class="empty-tip">正在逐项检测端口、网卡与主服务连通性…</div>';
+  try {
+    const res = await apiJson("/doctor");
+    const checks = Array.isArray(res?.checks) ? res.checks : [];
+    if (res?.overall === "ok") {
+      els.doctorBadge.textContent = "全部通过";
+      els.doctorBadge.className = "badge badge-ok";
+    } else if (res?.overall === "warn") {
+      els.doctorBadge.textContent = "有提醒项";
+      els.doctorBadge.className = "badge badge-subtle";
+    } else {
+      els.doctorBadge.textContent = "存在异常";
+      els.doctorBadge.className = "badge badge-idle";
+    }
+
+    els.doctorList.innerHTML = "";
+    if (checks.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-tip";
+      empty.textContent = res?.error || "诊断未能获取结果";
+      els.doctorList.appendChild(empty);
+    } else {
+      const labelMap = { ok: "正常", warn: "注意", fail: "异常", info: "未配置" };
+      for (const item of checks) {
+        const row = document.createElement("div");
+        row.className = "doctor-item";
+
+        const main = document.createElement("div");
+        main.className = "doctor-main";
+        const title = document.createElement("div");
+        title.className = "doctor-title";
+        title.textContent = item.title || item.id;
+        const sum = document.createElement("div");
+        sum.className = "doctor-summary";
+        sum.textContent = item.summary || "";
+        main.appendChild(title);
+        main.appendChild(sum);
+        if (item.suggestion) {
+          const tip = document.createElement("div");
+          tip.className = "doctor-tip";
+          tip.textContent = item.suggestion;
+          main.appendChild(tip);
+        }
+
+        const tag = document.createElement("span");
+        const st = item.status || "info";
+        tag.className = `doctor-tag doctor-tag-${st}`;
+        tag.textContent = labelMap[st] || st;
+
+        row.appendChild(main);
+        row.appendChild(tag);
+        els.doctorList.appendChild(row);
+      }
+    }
+  } catch (err) {
+    els.doctorBadge.textContent = "诊断失败";
+    els.doctorBadge.className = "badge badge-idle";
+    els.doctorList.innerHTML = "";
+    const fail = document.createElement("div");
+    fail.className = "empty-tip";
+    fail.textContent = `连接诊断失败：${err.message}`;
+    els.doctorList.appendChild(fail);
+  } finally {
+    els.btnDoctor.disabled = false;
+  }
+}
+
 // 绑定事件
+els.btnDoctor.addEventListener("click", handleRunDoctor);
+els.btnDoctorClose.addEventListener("click", () => { els.doctorSection.hidden = true; });
 els.btnRefresh.addEventListener("click", () => refreshState(false));
 els.btnRetry.addEventListener("click", () => refreshState(false));
 els.toggleLan.addEventListener("change", handleToggleLan);

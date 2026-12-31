@@ -662,6 +662,87 @@ html, body {
   color: var(--text-muted);
 }
 
+/* 抽屉底部极简已归档会话折叠区 */
+.archived-wrap {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+.archived-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.archived-toggle:active {
+  background: var(--overlay-subtle);
+  color: var(--text);
+}
+.archived-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+}
+.archived-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--bg-card) 60%, transparent);
+}
+.archived-info {
+  flex: 1;
+  min-width: 0;
+}
+.archived-title {
+  font-size: 12.5px;
+  color: var(--text-light, var(--text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.archived-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.archived-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.archived-act-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-family: inherit;
+  padding: 3px 4px;
+  cursor: pointer;
+}
+.archived-act-btn.primary {
+  color: var(--accent);
+  font-weight: 500;
+}
+.archived-act-btn.danger {
+  color: var(--danger);
+}
+
 /* 主消息区 */
 .chat-scroll {
   flex: 1;
@@ -755,11 +836,14 @@ html, body {
 .msg-foot-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
   margin-top: 6px;
   padding-top: 4px;
   border-top: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
 }
-.msg-copy-btn {
+.msg-copy-btn,
+.msg-retry-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -772,7 +856,8 @@ html, body {
   font-size: 11.5px;
   cursor: pointer;
 }
-.msg-copy-btn:active {
+.msg-copy-btn:active,
+.msg-retry-btn:active {
   background: var(--overlay-subtle);
   color: var(--accent);
 }

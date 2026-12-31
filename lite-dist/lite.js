@@ -100,6 +100,11 @@
     agents: [],
     models: [],
     sessions: [],
+    archivedSessions: [],
+    archivedOpen: false,
+    archivedLoaded: false,
+    archivedLoading: false,
+    archivedConfirmKey: null,
     channels: [],
     activeAgentId: "",
     activeCwd: "",
@@ -468,14 +473,20 @@
     mediaStack.hidden = true;
     bubble.appendChild(mediaStack);
 
-    // 整条回复一键复制栏（仅回复完成且有正文时显示）
+    // 整条回复底部轻量操作栏（复制 / 末条重试）
     const foot = document.createElement("div");
     foot.className = "msg-foot-actions";
     foot.hidden = true;
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "msg-retry-btn";
+    retryBtn.hidden = true;
+    retryBtn.textContent = "重试";
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "msg-copy-btn";
     copyBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>复制</span>';
+    foot.appendChild(retryBtn);
     foot.appendChild(copyBtn);
     bubble.appendChild(foot);
 
@@ -492,6 +503,7 @@
       md,
       mediaStack,
       foot,
+      retryBtn,
       copyBtn,
       codeKeys: [],
       mediaSig: "",
@@ -813,8 +825,13 @@
 
     const plainReply = stripInternalTags(m.text || "");
     const showCopy = !m.streaming && Boolean(plainReply);
-    dom.foot.hidden = !showCopy;
+    const lastAsst = [...state.messages].reverse().find((x) => x.role === "assistant");
+    const hasPriorUser = state.messages.some((x) => x.role === "user" && stripInternalTags(x.text || ""));
+    const showRetry = state.mode === "chat" && !state.streaming && !m.streaming && lastAsst === m && hasPriorUser;
+    dom.copyBtn.hidden = !showCopy;
     dom.copyBtn._copyText = showCopy ? plainReply : "";
+    if (dom.retryBtn) dom.retryBtn.hidden = !showRetry;
+    dom.foot.hidden = !(showCopy || showRetry);
     dom.bubble.classList.toggle("no-body", dom.md.hidden);
   }
 
@@ -903,6 +920,11 @@
         const figCard = buildMediaCardEl(item, rerenderMdImg);
         wrapCard.replaceWith(figCard);
       }
+      return;
+    }
+    const msgRetryBtn = el.closest(".msg-retry-btn");
+    if (msgRetryBtn) {
+      void retryLastTurn();
       return;
     }
     const msgCopyBtn = el.closest(".msg-copy-btn");
@@ -1393,8 +1415,10 @@
       : sorted;
 
     if (!filtered.length) {
-      els.sessionList.innerHTML = `<div class="list-empty">${q ? "未找到匹配的历史会话" : "暂无历史会话"}</div>`;
-      return;
+      const empty = document.createElement("div");
+      empty.className = "list-empty";
+      empty.textContent = q ? "未找到匹配的历史会话" : "暂无历史会话";
+      els.sessionList.appendChild(empty);
     }
     const curPath = state.mode === "chat" ? state.currentSession?.path : null;
     for (const s of filtered) {
@@ -1495,6 +1519,98 @@
       row.appendChild(moreBtn);
       els.sessionList.appendChild(row);
     }
+
+    // 抽屉列表底部极简「已归档」折叠入口（按需懒加载，零多余流量）
+    if (!q) {
+      const archWrap = document.createElement("div");
+      archWrap.className = "archived-wrap";
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "archived-toggle";
+      const countText = state.archivedLoaded ? `（${state.archivedSessions.length}）` : "";
+      toggleBtn.textContent = `${state.archivedOpen ? "▾" : "▸"} 已归档会话${countText}`;
+      toggleBtn.addEventListener("click", () => {
+        state.archivedOpen = !state.archivedOpen;
+        state.archivedConfirmKey = null;
+        if (state.archivedOpen && !state.archivedLoaded) {
+          void loadArchivedSessions();
+        } else {
+          renderSessionList();
+        }
+      });
+      archWrap.appendChild(toggleBtn);
+
+      if (state.archivedOpen) {
+        const box = document.createElement("div");
+        box.className = "archived-items";
+        if (state.archivedLoading) {
+          box.innerHTML = '<div class="list-empty">正在加载已归档会话…</div>';
+        } else if (state.archivedSessions.length === 0) {
+          box.innerHTML = '<div class="list-empty">暂无已归档会话</div>';
+        } else {
+          for (const a of state.archivedSessions) {
+            const key = a.path || a.sessionId || "";
+            const aRow = document.createElement("div");
+            aRow.className = "archived-row";
+            const info = document.createElement("div");
+            info.className = "archived-info";
+            const t = document.createElement("div");
+            t.className = "archived-title";
+            t.textContent = a.title || a.firstMessage || "未命名对话";
+            const m = document.createElement("div");
+            m.className = "archived-meta";
+            m.textContent = `${a.agentName || agentDisplayName(a.agentId)} · ${formatShortTime(a.archivedAt || a.modified)}`;
+            info.appendChild(t);
+            info.appendChild(m);
+
+            const acts = document.createElement("div");
+            acts.className = "archived-acts";
+            if (state.archivedConfirmKey === key) {
+              const okBtn = document.createElement("button");
+              okBtn.type = "button";
+              okBtn.className = "archived-act-btn danger";
+              okBtn.textContent = "确认删除";
+              okBtn.addEventListener("click", () => {
+                state.archivedConfirmKey = null;
+                void deleteArchivedSession(a);
+              });
+              const cancelBtn = document.createElement("button");
+              cancelBtn.type = "button";
+              cancelBtn.className = "archived-act-btn";
+              cancelBtn.textContent = "取消";
+              cancelBtn.addEventListener("click", () => {
+                state.archivedConfirmKey = null;
+                renderSessionList();
+              });
+              acts.appendChild(okBtn);
+              acts.appendChild(cancelBtn);
+            } else {
+              const restoreBtn = document.createElement("button");
+              restoreBtn.type = "button";
+              restoreBtn.className = "archived-act-btn primary";
+              restoreBtn.textContent = "恢复";
+              restoreBtn.addEventListener("click", () => void restoreArchivedSession(a));
+              const delBtn = document.createElement("button");
+              delBtn.type = "button";
+              delBtn.className = "archived-act-btn danger";
+              delBtn.textContent = "删除";
+              delBtn.addEventListener("click", () => {
+                state.archivedConfirmKey = key;
+                renderSessionList();
+              });
+              acts.appendChild(restoreBtn);
+              acts.appendChild(delBtn);
+            }
+
+            aRow.appendChild(info);
+            aRow.appendChild(acts);
+            box.appendChild(aRow);
+          }
+        }
+        archWrap.appendChild(box);
+      }
+      els.sessionList.appendChild(archWrap);
+    }
   }
 
   async function togglePinSession(sess, pinned) {
@@ -1577,6 +1693,8 @@
         }),
       });
       state.sessions = state.sessions.filter((x) => !isSameSessionRef(x, sess));
+      state.archivedLoaded = false;
+      if (state.archivedOpen) void loadArchivedSessions();
       if (state.mode === "chat" && state.currentSession && isSameSessionRef(state.currentSession, sess)) {
         startNewChat();
       } else {
@@ -1585,6 +1703,61 @@
       showToast("已归档该对话");
     } catch (err) {
       showToast(`归档失败：${err.message}`);
+    }
+  }
+
+  async function loadArchivedSessions() {
+    state.archivedLoading = true;
+    renderSessionList();
+    try {
+      const data = await apiJson("/api/sessions/archived");
+      const list = Array.isArray(data) ? data : (Array.isArray(data?.sessions) ? data.sessions : []);
+      state.archivedSessions = list.slice(0, 40);
+      state.archivedLoaded = true;
+    } catch (err) {
+      showToast(`加载已归档会话失败：${err.message}`);
+    } finally {
+      state.archivedLoading = false;
+      renderSessionList();
+    }
+  }
+
+  async function restoreArchivedSession(sess) {
+    if (!sess?.path && !sess?.sessionId) return;
+    try {
+      await apiJson("/api/sessions/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(sess.path ? { path: sess.path } : {}),
+          ...(sess.sessionId ? { sessionId: sess.sessionId } : {}),
+        }),
+      });
+      state.archivedSessions = state.archivedSessions.filter((x) => !isSameSessionRef(x, sess));
+      showToast("已恢复该对话");
+      void loadSessions();
+      renderSessionList();
+    } catch (err) {
+      showToast(`恢复失败：${err.message}`);
+    }
+  }
+
+  async function deleteArchivedSession(sess) {
+    if (!sess?.path && !sess?.sessionId) return;
+    try {
+      await apiJson("/api/sessions/archived/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(sess.path ? { path: sess.path } : {}),
+          ...(sess.sessionId ? { sessionId: sess.sessionId } : {}),
+        }),
+      });
+      state.archivedSessions = state.archivedSessions.filter((x) => !isSameSessionRef(x, sess));
+      renderSessionList();
+      showToast("已彻底删除该归档对话");
+    } catch (err) {
+      showToast(`删除失败：${err.message}`);
     }
   }
 
@@ -2433,6 +2606,16 @@
 
   function finishStreamingTurn(forceReconcile = false) {
     const target = state.streamMsgId ? state.messages.find((m) => m.id === state.streamMsgId) : null;
+    const prevStreamDom = state.streamDom;
+    const needHistoryPull = !!(forceReconcile || state.streamDirty || !state.receivedStreamChunkInTurn);
+    const hasSessionInList = state.currentSession
+      ? state.sessions.some((s) => isSameSessionRef(s, state.currentSession))
+      : true;
+    state.streamMsgId = null;
+    state.streamDom = null;
+    state.receivedStreamChunkInTurn = false;
+    state.streamDirty = false;
+    setStreaming(false);
     if (target) {
       target.streaming = false;
       target.inThinking = false;
@@ -2444,20 +2627,10 @@
           }
         }
       }
-      if (state.streamDom && state.streamDom.wrap.isConnected) {
-        patchAssistantBubbleDom(state.streamDom, target);
+      if (prevStreamDom && prevStreamDom.wrap.isConnected) {
+        patchAssistantBubbleDom(prevStreamDom, target);
       }
     }
-    const hadLiveReply = !!state.receivedStreamChunkInTurn;
-    const needHistoryPull = !!(forceReconcile || state.streamDirty || !state.receivedStreamChunkInTurn);
-    const hasSessionInList = state.currentSession
-      ? state.sessions.some((s) => isSameSessionRef(s, state.currentSession))
-      : true;
-    state.streamMsgId = null;
-    state.streamDom = null;
-    state.receivedStreamChunkInTurn = false;
-    state.streamDirty = false;
-    setStreaming(false);
     // 正常顺畅流完的已有会话不重复拉取全量历史，省掉弱网冗余流量
     if (!hasSessionInList) {
       void loadSessions();
@@ -3082,8 +3255,25 @@
       state.streamDom = null;
       setStreaming(false);
       renderMessages(true);
+      // 弱网发送失败时自动把刚输入的文字放回输入框，方便用户一键重发不丢字
+      if (overrideText == null && text && !els.inputMsg.value.trim()) {
+        els.inputMsg.value = text;
+        autoResizeInput();
+        scheduleSaveDraft();
+      }
       showToast(`发送失败：${err.message}`);
     }
+  }
+
+  async function retryLastTurn() {
+    if (state.streaming || state.mode !== "chat") return;
+    const lastUser = [...state.messages].reverse().find((m) => m.role === "user" && stripInternalTags(m.text || ""));
+    if (!lastUser) {
+      showToast("当前没有可重试的消息");
+      return;
+    }
+    showToast("正在重新发送上一条消息…");
+    await sendMessage(lastUser.text);
   }
 
   function stopStreaming() {

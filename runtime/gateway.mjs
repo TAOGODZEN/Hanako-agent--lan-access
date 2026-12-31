@@ -148,14 +148,43 @@ function loadState() {
   }
 }
 
-function saveState(state) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${STATE_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
-  fs.renameSync(tmp, STATE_FILE);
+function tightenPosixPermissions(targetPath, mode) {
+  if (process.platform === "win32") return;
+  try { fs.chmodSync(targetPath, mode); } catch { /* ignore */ }
+}
+
+function saveState(nextState) {
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  tightenPosixPermissions(DATA_DIR, 0o700);
+  const payload = JSON.stringify(nextState, null, 2) + "\n";
+  const tmp = `${STATE_FILE}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
+  const fd = fs.openSync(tmp, "w", 0o600);
+  try {
+    fs.writeSync(fd, payload, 0, "utf8");
+    try { fs.fsyncSync(fd); } catch { /* ignore on virtual/network fs */ }
+  } finally {
+    fs.closeSync(fd);
+  }
+  tightenPosixPermissions(tmp, 0o600);
+  try {
+    fs.renameSync(tmp, STATE_FILE);
+  } catch (err) {
+    // Windows 杀软短时占锁兜底：回退覆盖写入并清理临时文件
+    if (process.platform === "win32" && (err?.code === "EPERM" || err?.code === "EBUSY" || err?.code === "EACCES")) {
+      fs.writeFileSync(STATE_FILE, payload, { encoding: "utf8", mode: 0o600 });
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    } else {
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+      throw err;
+    }
+  }
+  tightenPosixPermissions(STATE_FILE, 0o600);
 }
 
 let state = loadState();
+if (fs.existsSync(STATE_FILE)) {
+  tightenPosixPermissions(STATE_FILE, 0o600);
+}
 if (args["lan-port"]) {
   state.lanPort = INITIAL_LAN_PORT;
   saveState(state);
@@ -3104,6 +3133,12 @@ const controlServer = http.createServer(async (req, res) => {
       return;
     }
 
+    if (p === "/control/doctor" && req.method === "GET") {
+      const report = await runDoctorChecks();
+      sendJson(res, 200, report);
+      return;
+    }
+
     if (p === "/control/qr.svg" && req.method === "GET") {
       const rawOrigin = parsedUrl.searchParams.get("origin") || "";
       const ip = parsedUrl.searchParams.get("ip") || resolvePrimaryLanIp();
@@ -3134,6 +3169,199 @@ const controlServer = http.createServer(async (req, res) => {
     sendJson(res, 500, { error: err.message });
   }
 });
+
+function probeLocalHttp(port, probePath = "/lite/icon.png", timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const req = http.request({
+      hostname: "127.0.0.1",
+      port,
+      path: probePath,
+      method: "GET",
+      timeout: timeoutMs,
+    }, (res) => {
+      res.resume();
+      resolve({ ok: (res.statusCode || 500) < 500, status: res.statusCode || 0, ms: Date.now() - started });
+    });
+    req.on("error", (err) => resolve({ ok: false, status: 0, ms: Date.now() - started, error: err.message }));
+    req.on("timeout", () => { req.destroy(); resolve({ ok: false, status: 0, ms: Date.now() - started, error: "timeout" }); });
+    req.end();
+  });
+}
+
+async function runDoctorChecks() {
+  const checks = [];
+  const hanaInfo = readHanaServerInfo(true);
+  const interfaces = listLanInterfaces();
+  const remoteInterfaces = listRemoteInterfaces();
+  const activeIp = resolvePrimaryLanIp();
+  const live = resolveLiveRenderer(true);
+  const liteReady = fs.existsSync(path.join(LITE_DIR, "index.html"));
+
+  // 1. Hanako 主服务连通性
+  if (!hanaInfo) {
+    checks.push({
+      id: "hana_server",
+      title: "Hanako 主服务",
+      status: "fail",
+      summary: "未读取到本机 Hanako 服务信息（server-info.json）",
+      suggestion: "请确认 Hanako 桌面端正常运行后再重试。",
+    });
+  } else {
+    const t0 = Date.now();
+    try {
+      const up = await fetchUpstreamJson(hanaInfo, "/api/mobile/bootstrap");
+      const ms = Date.now() - t0;
+      if (up.status === 200) {
+        checks.push({
+          id: "hana_server",
+          title: "Hanako 主服务",
+          status: "ok",
+          summary: `已连通（127.0.0.1:${hanaInfo.port} · ${hanaInfo.version || "运行中"} · ${ms}ms）`,
+        });
+      } else {
+        checks.push({
+          id: "hana_server",
+          title: "Hanako 主服务",
+          status: "warn",
+          summary: `主服务响应异常（HTTP ${up.status}）`,
+          suggestion: "尝试重启 Hanako 桌面端或刷新本面板。",
+        });
+      }
+    } catch (err) {
+      checks.push({
+        id: "hana_server",
+        title: "Hanako 主服务",
+        status: "fail",
+        summary: `无法连接主服务：${err.message}`,
+        suggestion: "请确认 Hanako 桌面端未被挂起或重启中。",
+      });
+    }
+  }
+
+  // 2. 局域网网关监听与本机自环探测
+  const port = lanActualPort || state.lanPort;
+  if (!lanListening) {
+    checks.push({
+      id: "gateway_listen",
+      title: "访问网关监听",
+      status: "warn",
+      summary: `当前未开启监听（配置端口 ${port}）`,
+      suggestion: "打开上方「允许局域网与远程专网设备访问」开关即可启动。",
+    });
+  } else {
+    const probe = await probeLocalHttp(port, "/lite/icon.png");
+    if (probe.ok) {
+      checks.push({
+        id: "gateway_listen",
+        title: "访问网关监听",
+        status: "ok",
+        summary: `0.0.0.0:${port} 正在监听，本机环回响应正常（${probe.ms}ms）`,
+      });
+    } else {
+      checks.push({
+        id: "gateway_listen",
+        title: "访问网关监听",
+        status: "fail",
+        summary: `端口 ${port} 本机自测未响应（${probe.error || `HTTP ${probe.status}`}）`,
+        suggestion: "建议更换端口（如 14501）并点击保存后重开监听。",
+      });
+    }
+  }
+
+  // 3. 局域网网卡
+  if (interfaces.length > 0 && activeIp) {
+    checks.push({
+      id: "lan_network",
+      title: "局域网网卡",
+      status: "ok",
+      summary: `当前选用 ${activeIp}（共识别 ${interfaces.length} 张局域网网卡）`,
+    });
+  } else {
+    checks.push({
+      id: "lan_network",
+      title: "局域网网卡",
+      status: "fail",
+      summary: "未识别到可用的局域网 IPv4 地址",
+      suggestion: "请检查电脑是否已连接 Wi-Fi 或有线路由器网络。",
+    });
+  }
+
+  // 4. 远程专网 / 隧道通道
+  if (state.remoteOrigin) {
+    checks.push({
+      id: "remote_network",
+      title: "远程专网通道",
+      status: "ok",
+      summary: `已配置自定义远程地址：${state.remoteOrigin}`,
+    });
+  } else if (remoteInterfaces.length > 0) {
+    const rIp = resolvePrimaryRemoteIp();
+    checks.push({
+      id: "remote_network",
+      title: "远程专网通道",
+      status: "ok",
+      summary: `已识别虚拟专网网卡：${rIp}（${remoteInterfaces[0]?.label || "VPN"}）`,
+    });
+  } else {
+    checks.push({
+      id: "remote_network",
+      title: "远程专网通道",
+      status: "info",
+      summary: "未检测到蒲公英 / Tailscale / EasyTier 等专网网卡（仅用局域网可忽略）",
+      suggestion: "如需外网连回家，可在电脑与手机安装蒲公英或 Tailscale 后点刷新。",
+    });
+  }
+
+  // 5. 双界面前端资源
+  if (liteReady && live) {
+    checks.push({
+      id: "client_assets",
+      title: "双界面资源",
+      status: "ok",
+      summary: `极简视图与新版界面（${live.version || "已同步"}）均已就绪`,
+    });
+  } else if (liteReady) {
+    checks.push({
+      id: "client_assets",
+      title: "双界面资源",
+      status: "warn",
+      summary: "极简视图就绪，未定位到新版桌面渲染目录（将自动回退极简视图）",
+    });
+  } else {
+    checks.push({
+      id: "client_assets",
+      title: "双界面资源",
+      status: "fail",
+      summary: "缺少极简视图资源文件",
+      suggestion: "请重新安装最新完整插件安装包。",
+    });
+  }
+
+  // 6. 安全存储与系统防火墙提示
+  const activeSessions = state.sessions.filter((s) => s && s.expiresAt > Date.now()).length;
+  const fwTip = process.platform === "win32"
+    ? `若手机仍打不开，请检查 Windows 防火墙是否已允许 TCP ${port} 入站，且 Wi-Fi 网络设为「专用网络」。`
+    : (process.platform === "darwin"
+      ? `若手机仍打不开，请检查 macOS「系统设置 → 网络 → 防火墙」是否允许 Hanako 入站连接。`
+      : `若手机仍打不开，请确认系统防火墙已放行 TCP ${port} 端口。`);
+  checks.push({
+    id: "security_firewall",
+    title: "安全存储与防火墙",
+    status: "ok",
+    summary: `原子写入已启用 · 已信任设备 ${activeSessions} 台 · ${state.account?.passwordHash ? "已设密码" : "免密扫码/审批"}`,
+    suggestion: fwTip,
+  });
+
+  const hasFail = checks.some((c) => c.status === "fail");
+  const hasWarn = checks.some((c) => c.status === "warn");
+  return {
+    ok: !hasFail,
+    overall: hasFail ? "fail" : (hasWarn ? "warn" : "ok"),
+    checkedAt: new Date().toISOString(),
+    checks,
+  };
+}
 
 function normalizePort(val, fallback) {
   const n = Number(val);
