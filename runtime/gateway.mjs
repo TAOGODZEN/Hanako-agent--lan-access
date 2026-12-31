@@ -1453,7 +1453,7 @@ async function serveLiveLanClient(req, res, subPath) {
     const initialStatusBar = isDarkHint ? "black-translucent" : "default";
 
     let html = fs.readFileSync(path.join(live.dir, "index.html"), "utf8");
-    const injectHead = [
+    const injectHeadTop = [
       `<meta name="apple-mobile-web-app-capable" content="yes">`,
       `<meta name="mobile-web-app-capable" content="yes">`,
       `<meta name="apple-mobile-web-app-status-bar-style" id="hana-meta-status-bar" content="${initialStatusBar}">`,
@@ -1464,7 +1464,11 @@ async function serveLiveLanClient(req, res, subPath) {
       `<link rel="apple-touch-icon" href="/mobile/icon.png">`,
       `<script src="/_lan/server-appearance.js"></script>`,
       `<script src="/_lan/live-bridge.js?v=2.4.1"></script>`,
-      `<link rel="stylesheet" href="/_lan/live-mobile.css?v=2.4.1b">`,
+    ].join("\n    ");
+    // 移动端适配样式与切换胶囊必须注入在 </head> 最末尾（排在官方 styles.css 与全部组件 CSS 之后），
+    // 确保 :root 响应式变量与窄屏覆写规则在 CSS 层叠中 100% 生效
+    const injectHeadEnd = [
+      `<link rel="stylesheet" href="/_lan/live-mobile.css?v=2.4.1c">`,
       `<link rel="stylesheet" href="/_lan/lan-switcher.css">`,
       `<script src="/_lan/lan-switcher.js" defer></script>`,
     ].join("\n    ");
@@ -1481,7 +1485,8 @@ async function serveLiveLanClient(req, res, subPath) {
       /<meta\s+name="viewport"[^>]*>/i,
       '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">',
     );
-    html = html.replace(/<head>/i, `<head>\n    ${injectHead}`);
+    html = html.replace(/<head>/i, `<head>\n    ${injectHeadTop}`);
+    html = html.replace(/<\/head>/i, `    ${injectHeadEnd}\n</head>`);
     const headers = {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",

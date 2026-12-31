@@ -113,12 +113,31 @@ html[data-platform="web"] .tb-toggle-right {
     padding-right: max(12px, var(--ttb-clearance-right, 0px)) !important;
   }
 
-  /* 解除桌面「黑板画布」最小宽度强撑限制，彻底消除手机端右侧截断与右侧 56px 发光/渐变雾边 */
+  /* 解除桌面「黑板画布」外层与内层行容器（Ane/Sne）的 JS 内联像素硬撑，彻底消除手机端右侧截断、输入卡突出与发光雾边 */
   [data-chalkboard-canvas] {
     overflow-x: hidden !important;
   }
 
   [data-chalkboard-canvas] > [class*="_canvasContent_"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  [data-chalkboard-canvas] [data-layout-orientation="row"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  [data-chalkboard-canvas] [data-layout-orientation="row"]:has(> [data-layout-panel-child-id]:only-of-type) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  [data-chalkboard-canvas] [data-layout-panel-node-id],
+  [data-chalkboard-canvas] [class*="_panelTransitionWindow_"],
+  [data-chalkboard-canvas] [class*="_tileShell_"],
+  [data-chalkboard-canvas] [class*="_tileContent_"] {
     min-width: 0 !important;
     max-width: 100% !important;
   }
@@ -232,17 +251,26 @@ html[data-platform="web"] .tb-toggle-right {
   .input-area,
   .input-area > *,
   [data-input-card],
-  [class*="_input-wrapper_"],
+  [class*="_input-surface_"],
+  [class*="_input-stack_"],
   [class*="_composerColumn_"] {
     max-width: 100% !important;
     min-width: 0 !important;
     box-sizing: border-box !important;
   }
 
-  [class*="_input-wrapper_"] {
+  [class*="_input-wrapper_"]:not([class*="_feed-pill_"]):not([class*="_promote-cta_"]) {
     width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
     padding: 12px 12px 8px !important;
+    box-sizing: border-box !important;
     overflow: hidden;
+  }
+
+  [class*="_input-box_"] {
+    box-sizing: border-box !important;
+    max-width: 100% !important;
   }
 
   /* 移动端输入框底栏自适应收缩与换行，彻底杜绝新建页输入卡向右突出 UI */
@@ -266,6 +294,10 @@ html[data-platform="web"] .tb-toggle-right {
   [class*="_folder-chip-slot_"] {
     max-width: 112px !important;
     flex-shrink: 1 !important;
+  }
+
+  [class*="_folder-chip-slot-inner_"] {
+    max-width: 100% !important;
   }
 
   [class*="_model-pill_"] {
