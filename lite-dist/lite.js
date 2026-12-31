@@ -23,7 +23,7 @@
     selectFontFamily: $("select-font-family"),
     selectFontSize: $("select-font-size"),
     btnNewChat: $("btn-new-chat"),
-    btnNotifyToggle: $("btn-notify-toggle"),
+    btnMemoryToggle: $("btn-memory-toggle"),
     dtabSessions: $("dtab-sessions"),
     dtabChannels: $("dtab-channels"),
     chCount: $("ch-count"),
@@ -129,7 +129,8 @@
     renamingSessionPath: null,
     renamingChannelId: null,
     channelAliases: {},
-    notifyEnabled: true,
+    memoryEnabled: true,
+    memoryMasterEnabled: true,
     pendingImages: [], // [{ id, data, mimeType, previewUrl, sizeKb }]
     pendingFiles: [], // [{ id, name, mimeType, dataBase64, sizeKb, ext }]
     loadedMediaUrls: new Set(), // 记住用户本次已点击加载的图像，避免重绘时重新折叠
@@ -1004,63 +1005,34 @@
     }
   }
 
-  // ── 后台轻提醒（标题闪烁 + 轻震动 + 可选系统通知，切回前台自动恢复） ──
-  const NOTIFY_STORAGE_KEY = "hana_lite_notify";
-  let titleFlashTimer = null;
+  // ── 新建对话记忆开关（对接 Hanako 1.6.x 原生 memoryEnabled / memoryMasterEnabled） ──
+  const MEMORY_PREF_KEY = "hana_lite_memory_enabled";
+  let savedMemoryPref = null;
   try {
-    const savedNotify = localStorage.getItem(NOTIFY_STORAGE_KEY);
-    state.notifyEnabled = savedNotify !== "0";
-  } catch { state.notifyEnabled = true; }
+    const rawMem = localStorage.getItem(MEMORY_PREF_KEY);
+    if (rawMem === "1") savedMemoryPref = true;
+    else if (rawMem === "0") savedMemoryPref = false;
+  } catch { savedMemoryPref = null; }
+  if (savedMemoryPref !== null) state.memoryEnabled = savedMemoryPref;
 
-  function renderNotifyToggle() {
-    if (!els.btnNotifyToggle) return;
-    els.btnNotifyToggle.classList.toggle("active", !!state.notifyEnabled);
-    els.btnNotifyToggle.title = state.notifyEnabled ? "后台完成与审批提醒：已开启（点击切换）" : "后台完成与审批提醒：已关闭（点击开启）";
-  }
-  renderNotifyToggle();
-
-  function clearTitleAlert() {
-    if (titleFlashTimer) {
-      clearInterval(titleFlashTimer);
-      titleFlashTimer = null;
-    }
-    if (document.title !== "Hanako") document.title = "Hanako";
+  function isAgentMemoryMasterEnabled(agentId) {
+    const ag = state.agents.find((a) => a.id === agentId);
+    if (ag && typeof ag.memoryMasterEnabled === "boolean") return ag.memoryMasterEnabled;
+    return state.memoryMasterEnabled !== false;
   }
 
-  function notifyUser(kind, title, body) {
-    if (!state.notifyEnabled) return;
-    const isBg = !!document.hidden;
-    if (!isBg && kind !== "approval") return;
-    try {
-      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-        navigator.vibrate(kind === "approval" ? [80, 50, 80] : [45]);
-      }
-    } catch { /* ignore */ }
-    if (isBg) {
-      const tag = kind === "approval" ? "【待确认】Hanako" : "【已回复】Hanako";
-      clearTitleAlert();
-      let flip = true;
-      document.title = tag;
-      titleFlashTimer = setInterval(() => {
-        if (!document.hidden) {
-          clearTitleAlert();
-          return;
-        }
-        flip = !flip;
-        document.title = flip ? tag : "Hanako";
-      }, 1200);
-      try {
-        if (typeof Notification === "function" && Notification.permission === "granted") {
-          const n = new Notification(title || "Hanako", {
-            body: String(body || "").slice(0, 90),
-            icon: "/lite/icon.png",
-            tag: `hana-lite-${kind}`,
-          });
-          setTimeout(() => { try { n.close(); } catch { /* ignore */ } }, 6000);
-        }
-      } catch { /* ignore */ }
-    }
+  function renderMemoryToggle() {
+    if (!els.btnMemoryToggle) return;
+    const masterOn = isAgentMemoryMasterEnabled(state.activeAgentId);
+    const active = masterOn && !!state.memoryEnabled;
+    els.btnMemoryToggle.classList.toggle("active", active);
+    els.btnMemoryToggle.classList.toggle("is-disabled", !masterOn);
+    els.btnMemoryToggle.setAttribute("aria-pressed", String(active));
+    els.btnMemoryToggle.title = !masterOn
+      ? "当前助手已在电脑端关闭总记忆开关"
+      : (active ? "新建对话记忆：已开启（点击关闭）" : "新建对话记忆：已关闭（不写入记忆，点击开启）");
   }
+  renderMemoryToggle();
 
   try {
     const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
@@ -2486,9 +2458,6 @@
     state.receivedStreamChunkInTurn = false;
     state.streamDirty = false;
     setStreaming(false);
-    if (hadLiveReply && target) {
-      notifyUser("done", "Hanako 已回复完成", stripInternalTags(target.text || "") || "点击查看最新回复");
-    }
     // 正常顺畅流完的已有会话不重复拉取全量历史，省掉弱网冗余流量
     if (!hasSessionInList) {
       void loadSessions();
@@ -2797,7 +2766,6 @@
     els.approvalTitle.textContent = title;
     els.approvalDetail.textContent = detail;
     els.approvalBar.hidden = false;
-    notifyUser("approval", "Hanako 待确认操作", title);
   }
 
   function hideApproval() {
@@ -3011,6 +2979,7 @@
             agentId,
             firstMessage: text || defaultLabel,
             ...(cwd ? { cwd } : {}),
+            memoryEnabled: isAgentMemoryMasterEnabled(agentId) ? !!state.memoryEnabled : false,
             namespace: "home",
             recordWorkspaceHistory: true,
           }),
@@ -3241,6 +3210,13 @@
       if (typeof boot?.thinkingLevel === "string" && boot.thinkingLevel) {
         state.thinkingLevel = boot.thinkingLevel;
       }
+      if (typeof boot?.memoryMasterEnabled === "boolean") {
+        state.memoryMasterEnabled = boot.memoryMasterEnabled;
+      }
+      if (savedMemoryPref === null && typeof boot?.memoryEnabled === "boolean") {
+        state.memoryEnabled = boot.memoryEnabled;
+      }
+      renderMemoryToggle();
 
       els.selectAgent.innerHTML = "";
       for (const a of agents) {
@@ -3512,20 +3488,17 @@
     }
   });
 
-  if (els.btnNotifyToggle) {
-    els.btnNotifyToggle.addEventListener("click", () => {
-      state.notifyEnabled = !state.notifyEnabled;
-      try { localStorage.setItem(NOTIFY_STORAGE_KEY, state.notifyEnabled ? "1" : "0"); } catch { /* ignore */ }
-      renderNotifyToggle();
-      if (state.notifyEnabled) {
-        if (typeof Notification === "function" && Notification.permission === "default") {
-          Notification.requestPermission().catch(() => {});
-        }
-        showToast("已开启后台回复与审批提醒");
-      } else {
-        clearTitleAlert();
-        showToast("已关闭后台提醒");
+  if (els.btnMemoryToggle) {
+    els.btnMemoryToggle.addEventListener("click", () => {
+      if (!isAgentMemoryMasterEnabled(state.activeAgentId)) {
+        showToast("当前助手已在电脑端关闭总记忆开关");
+        return;
       }
+      state.memoryEnabled = !state.memoryEnabled;
+      savedMemoryPref = state.memoryEnabled;
+      try { localStorage.setItem(MEMORY_PREF_KEY, state.memoryEnabled ? "1" : "0"); } catch { /* ignore */ }
+      renderMemoryToggle();
+      showToast(state.memoryEnabled ? "新建对话将开启记忆" : "新建对话将关闭记忆（不写入记忆）");
     });
   }
 
@@ -3539,6 +3512,7 @@
 
   els.selectAgent.addEventListener("change", () => {
     state.activeAgentId = els.selectAgent.value;
+    renderMemoryToggle();
     updateHeader();
     void loadThinkingLevel(state.currentSession?.path || "");
   });
@@ -3846,7 +3820,6 @@
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
-      clearTitleAlert();
       handleAppResume();
     }
   });

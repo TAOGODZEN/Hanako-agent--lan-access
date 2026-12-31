@@ -213,6 +213,13 @@ html[data-platform="web"] .tb-toggle-right {
     margin-right: var(--space-2, 2px);
   }
 
+  /* 新建对话欢迎页严格禁止横向溢出，防止输入框底栏过多按钮把整张输入卡向右撑出屏幕 */
+  .main-content.welcome-mode,
+  [class*="_welcomeCardSurface_"] {
+    overflow-x: hidden !important;
+    max-width: 100% !important;
+  }
+
   .main-content.welcome-mode .chat-area {
     padding-top: clamp(24px, 10vh, 96px) !important;
     padding-bottom: 12px !important;
@@ -220,6 +227,55 @@ html[data-platform="web"] .tb-toggle-right {
 
   .input-area {
     padding: 0 14px calc(env(safe-area-inset-bottom, 0px) + 10px) !important;
+  }
+
+  .input-area,
+  .input-area > *,
+  [data-input-card],
+  [class*="_input-wrapper_"],
+  [class*="_composerColumn_"] {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+  }
+
+  [class*="_input-wrapper_"] {
+    width: 100% !important;
+    padding: 12px 12px 8px !important;
+    overflow: hidden;
+  }
+
+  /* 移动端输入框底栏自适应收缩与换行，彻底杜绝新建页输入卡向右突出 UI */
+  [class*="_input-bottom-bar_"] {
+    gap: 4px !important;
+    row-gap: 6px !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    flex-wrap: wrap !important;
+  }
+
+  [class*="_input-actions_"],
+  [class*="_utility-actions_"],
+  [class*="_input-controls_"] {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    flex-shrink: 1 !important;
+    gap: 3px !important;
+  }
+
+  [class*="_folder-chip-slot_"] {
+    max-width: 112px !important;
+    flex-shrink: 1 !important;
+  }
+
+  [class*="_model-pill_"] {
+    max-width: min(38vw, 132px) !important;
+    min-width: 0 !important;
+  }
+
+  [class*="_send-btn_"] {
+    min-width: 48px !important;
+    padding: 0 10px !important;
   }
 
   .channel-messages {

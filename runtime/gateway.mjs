@@ -1464,7 +1464,7 @@ async function serveLiveLanClient(req, res, subPath) {
       `<link rel="apple-touch-icon" href="/mobile/icon.png">`,
       `<script src="/_lan/server-appearance.js"></script>`,
       `<script src="/_lan/live-bridge.js?v=2.4.1"></script>`,
-      `<link rel="stylesheet" href="/_lan/live-mobile.css?v=2.4.1">`,
+      `<link rel="stylesheet" href="/_lan/live-mobile.css?v=2.4.1b">`,
       `<link rel="stylesheet" href="/_lan/lan-switcher.css">`,
       `<script src="/_lan/lan-switcher.js" defer></script>`,
     ].join("\n    ");
