@@ -569,7 +569,92 @@
     syncFeedBackButton();
   }
 
+  // 实时同步移动端顶部系统状态栏 / Safari 顶栏 theme-color，使新版界面与任意 Hanako 主题浑然一体
+  function setupMobileThemeChromeSync() {
+    function parseRgbColor(raw) {
+      if (!raw || typeof raw !== "string") return null;
+      var s = raw.trim();
+      var hex3 = s.match(/^#([0-9a-f]{3})$/i);
+      if (hex3) {
+        return [
+          parseInt(hex3[1][0] + hex3[1][0], 16),
+          parseInt(hex3[1][1] + hex3[1][1], 16),
+          parseInt(hex3[1][2] + hex3[1][2], 16),
+        ];
+      }
+      var hex6 = s.match(/^#([0-9a-f]{6})$/i);
+      if (hex6) {
+        var n = parseInt(hex6[1], 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+      var rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+      if (rgb) {
+        return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+      }
+      return null;
+    }
+
+    function toHex(r, g, b) {
+      return "#" + [r, g, b].map(function (v) {
+        return Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+      }).join("").toUpperCase();
+    }
+
+    function syncThemeChrome() {
+      try {
+        var rootStyle = window.getComputedStyle(document.documentElement);
+        var bgVar = (rootStyle.getPropertyValue("--bg") || "").trim();
+        var bodyBg = document.body ? (window.getComputedStyle(document.body).backgroundColor || "").trim() : "";
+        var rgb = parseRgbColor(bgVar) || parseRgbColor(bodyBg);
+        if (!rgb) return;
+        var hex = toHex(rgb[0], rgb[1], rgb[2]);
+        var lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+        var isDark = lum < 0.5;
+
+        document.documentElement.style.backgroundColor = hex;
+        document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+
+        var metaTheme = document.getElementById("hana-meta-theme-color") || document.querySelector('meta[name="theme-color"]');
+        if (metaTheme && metaTheme.getAttribute("content") !== hex) {
+          metaTheme.setAttribute("content", hex);
+        }
+        var metaBar = document.getElementById("hana-meta-status-bar") || document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+        var barStyle = isDark ? "black-translucent" : "default";
+        if (metaBar && metaBar.getAttribute("content") !== barStyle) {
+          metaBar.setAttribute("content", barStyle);
+        }
+      } catch { /* ignore */ }
+    }
+
+    syncThemeChrome();
+    setTimeout(syncThemeChrome, 160);
+    setTimeout(syncThemeChrome, 650);
+
+    var themeSheet = document.getElementById("themeSheet");
+    if (themeSheet) {
+      themeSheet.addEventListener("load", syncThemeChrome);
+    }
+
+    if (typeof MutationObserver === "function") {
+      var obs = new MutationObserver(function () {
+        syncThemeChrome();
+        setTimeout(syncThemeChrome, 120);
+      });
+      obs.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme", "class", "style"],
+      });
+      if (themeSheet) {
+        obs.observe(themeSheet, {
+          attributes: true,
+          attributeFilter: ["href"],
+        });
+      }
+    }
+  }
+
   function bootMobileUX() {
+    setupMobileThemeChromeSync();
     setupMobileDrawerUX();
     setupMobileFeedTouchUX();
   }

@@ -1448,16 +1448,23 @@ async function serveLiveLanClient(req, res, subPath) {
 
     const hostAppearance = await fetchHostAppearance();
     const builtInSlug = resolveHostBuiltInThemeSlug(hostAppearance?.theme, live);
+    const isDarkHint = /midnight|dark|deep|night/i.test(String(builtInSlug || hostAppearance?.theme || ""));
+    const initialThemeColor = isDarkHint ? "#383E43" : "#F8F4ED";
+    const initialStatusBar = isDarkHint ? "black-translucent" : "default";
 
     let html = fs.readFileSync(path.join(live.dir, "index.html"), "utf8");
     const injectHead = [
       `<meta name="apple-mobile-web-app-capable" content="yes">`,
+      `<meta name="mobile-web-app-capable" content="yes">`,
+      `<meta name="apple-mobile-web-app-status-bar-style" id="hana-meta-status-bar" content="${initialStatusBar}">`,
+      `<meta name="theme-color" id="hana-meta-theme-color" content="${initialThemeColor}">`,
       `<meta name="apple-mobile-web-app-title" content="Hanako">`,
+      `<link rel="manifest" href="/_lan/live-manifest.webmanifest">`,
       `<link rel="icon" type="image/png" href="/mobile/icon.png">`,
       `<link rel="apple-touch-icon" href="/mobile/icon.png">`,
       `<script src="/_lan/server-appearance.js"></script>`,
-      `<script src="/_lan/live-bridge.js"></script>`,
-      `<link rel="stylesheet" href="/_lan/live-mobile.css?v=2.4.0">`,
+      `<script src="/_lan/live-bridge.js?v=2.4.1"></script>`,
+      `<link rel="stylesheet" href="/_lan/live-mobile.css?v=2.4.1">`,
       `<link rel="stylesheet" href="/_lan/lan-switcher.css">`,
       `<script src="/_lan/lan-switcher.js" defer></script>`,
     ].join("\n    ");
@@ -1472,7 +1479,7 @@ async function serveLiveLanClient(req, res, subPath) {
     html = html.replace(/(src|href)="\.\/assets\//gi, `$1="./${LIVE_ASSET_REV}/assets/`);
     html = html.replace(
       /<meta\s+name="viewport"[^>]*>/i,
-      '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+      '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">',
     );
     html = html.replace(/<head>/i, `<head>\n    ${injectHead}`);
     const headers = {
@@ -2134,6 +2141,35 @@ async function handleLanRequest(req, res) {
       "Cache-Control": "no-store",
     });
     res.end(css || "/* host theme unavailable */\n");
+    return;
+  }
+  if (pathname === "/_lan/live-manifest.webmanifest") {
+    const appearance = await fetchHostAppearance();
+    const isDark = /midnight|dark|deep|night/i.test(String(appearance?.theme || ""));
+    const bg = isDark ? "#383E43" : "#F8F4ED";
+    const manifest = {
+      name: "Hanako",
+      short_name: "Hanako",
+      start_url: "/live/",
+      scope: "/",
+      display: "standalone",
+      orientation: "portrait-primary",
+      background_color: bg,
+      theme_color: bg,
+      icons: [
+        {
+          src: "/mobile/icon.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "any maskable",
+        },
+      ],
+    };
+    res.writeHead(200, {
+      "Content-Type": "application/manifest+json; charset=utf-8",
+      "Cache-Control": "no-cache",
+    });
+    res.end(JSON.stringify(manifest));
     return;
   }
   if (
