@@ -1,10 +1,10 @@
 # Hanako 局域网与远程专网访问（`Hanako-agent--lan-access`）
 
-[![Version](https://img.shields.io/badge/version-2.4.1-537D96)](#快速安装)
+[![Version](https://img.shields.io/badge/version-2.4.4-537D96)](#快速安装)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-52765C)](#快速安装)
 [![License](https://img.shields.io/badge/license-MIT-6B6158)](./LICENSE)
 
-一个零侵入、零原生依赖的 **Hana v2 App** 插件（黑板卡片 + 设置页），让你在 **局域网** 或 **远程虚拟专网**（贝锐蒲公英 / Tailscale / EasyTier / ZeroTier / WireGuard / 自定义反代域名）下，使用手机、平板或其他电脑的浏览器随时访问本机 **Hanako（[openhanako](https://github.com/liliMozi/openhanako)）**。
+一个零侵入、零原生依赖的 **Hana v2 App** 插件（支持**左侧导航极简入口 + 黑板并排卡片 + 设置页**三入口同步），让你在 **局域网** 或 **远程虚拟专网**（贝锐蒲公英 / Tailscale / EasyTier / ZeroTier / WireGuard / 自定义反代域名）下，使用手机、平板或其他电脑的浏览器随时访问本机 **Hanako（[openhanako](https://github.com/liliMozi/openhanako)）**。
 
 > **设计原则**：不修改任何官方安装文件 · 跨平台支持 Windows & macOS · 手机端绝不篡改电脑端主题。
 
@@ -48,10 +48,10 @@
 
 ## 🚀 快速安装（Windows & macOS 通用）
 
-1. 前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版的 `hana-lan-access-v2.4.1.zip`。
+1. 前往本仓库右侧 **[Releases](../../releases)** 页面，下载最新版的 `hana-lan-access-v2.4.4.zip`。
 2. 打开 Hanako 桌面端 **设置 → 扩展 / 应用**，直接将 `.zip` 包拖入安装即可（无需安装 Node.js 或任何额外依赖）。
 3. 首次加载时点击 **批准** 权限申请（用于本地监听网关、网卡读取与一键复制）。
-4. 从 **卡片中心** 拖出 **「局域网访问」** 卡片（或进入 **设置 → 局域网访问**），打开服务开关后用手机扫码即可开始使用。
+4. 可直接点击 Hanako **左侧导航栏极简图标**秒开，也可从 **卡片中心** 拖出 **「局域网访问 · 卡片」** 与聊天窗口并排摆放，或进入 **设置 → 局域网访问** 管理；打开服务开关后用手机扫码即可开始使用。
 
 ---
 

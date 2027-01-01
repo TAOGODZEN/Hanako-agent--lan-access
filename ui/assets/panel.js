@@ -1,7 +1,8 @@
 import { hana } from "./sdk.js";
 import { followHostTheme } from "./theme.js";
 
-// 立即同步 Hana 宿主当前主题（暖纸 / 深色 / 樱花 / 自定义主题）
+// 立即向宿主发送就绪握手（确保 Hanako 设置页 5 秒内正常渲染），并同步宿主主题
+try { hana.ready?.(); } catch { /* ignore outside host */ }
 followHostTheme();
 
 const $ = (id) => document.getElementById(id);
