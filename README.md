@@ -1,6 +1,6 @@
 # Hanako 局域网与远程专网访问 (`Hanako-agent--lan-access`)
 
-[![Version](https://img.shields.io/badge/version-2.4.4-537D96)](#快速安装)
+[![Version](https://img.shields.io/badge/version-2.4.5-537D96)](#快速安装)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-52765C)](#快速安装)
 [![License](https://img.shields.io/badge/license-MIT-6B6158)](./LICENSE)
 
@@ -39,7 +39,7 @@
 
 ## 快速安装
 
-1. 前往本仓库右侧 [Releases](../../releases) 下载最新版的 `hana-lan-access-v2.4.4.zip`。
+1. 前往本仓库右侧 [Releases](../../releases) 下载最新版的 `hana-lan-access-v2.4.5.zip`。
 2. 打开 Hanako 桌面端 **设置 → 扩展 / 应用**，直接将 `.zip` 包拖入完成安装。
 3. 首次加载时批准本机运行与网络权限。
 4. 可从 **左侧导航栏极简图标** 快速打开，或从 **卡片中心** 拖出「局域网访问 · 卡片」与聊天窗口并排摆放，也可在 **设置 → 局域网访问** 中管理。
@@ -63,6 +63,10 @@
 ---
 
 ## 更新日志
+
+### v2.4.5
+- **本机控制口防跨站加固**：内部控制服务（`127.0.0.1`）新增 `Host` 白名单与 `Sec-Fetch-Site: cross-site` 拦截，阻断 DNS Rebinding 与跨站探测。
+- **全页体验与滚动条优化**：全页入口调整为 `cardForm: "structural"` 避免顶部按钮与宿主拖拽标题栏冲突；全局滚动条统一改为 5px 极简圆角细线。
 
 ### v2.4.4
 - **三入口同步**：新增左侧导航栏极简无线信号图标（全页快捷入口），同时保留卡片中心的「局域网访问 · 卡片」与聊天窗口并排使用。

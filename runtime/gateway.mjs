@@ -2922,8 +2922,20 @@ function buildStatusPayload() {
   };
 }
 
+function isSafeControlLoopbackRequest(req) {
+  const host = String(req.headers.host || "").trim().toLowerCase().replace(/:\d+$/, "");
+  if (host && host !== "127.0.0.1" && host !== "localhost" && host !== "[::1]") return false;
+  const sfs = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
+  if (sfs === "cross-site") return false;
+  return true;
+}
+
 // ── 内部控制服务器（127.0.0.1:<CONTROL_PORT>） ──
 const controlServer = http.createServer(async (req, res) => {
+  if (!isSafeControlLoopbackRequest(req)) {
+    sendJson(res, 403, { ok: false, error: "forbidden_origin" });
+    return;
+  }
   const parsedUrl = new URL(req.url || "/", `http://127.0.0.1:${CONTROL_PORT}`);
   const p = parsedUrl.pathname;
 
